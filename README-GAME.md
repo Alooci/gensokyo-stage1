@@ -1,0 +1,106 @@
+# Gensokyo Side Story — Stage 1
+
+Game platformer run-and-gun (gaya Cuphead) × danmaku horizontal (gaya Touhou),
+dibuat dari **aset pixel-art yang kamu kirim** (57 sprite + 2 background, semua sudah
+di-chroma-key oleh alat potong kita — tidak ada kotak/linkaran warna pengganti).
+
+## Cara main
+
+1. Buka salah satu file ini dengan **double-click** (Chrome/Edge/Firefox):
+   - `gensokyo-stage1.html` — **satu file mandiri**, semua gambar sudah di dalamnya (4.4 MB).
+     Bisa dikirim ke orang lain / dipindah ke folder mana saja.
+   - `index.html` + folder `assets/` — versi kerja untuk diedit.
+2. Klik sekali di layar game (browser baru mengizinkan suara setelah ada klik).
+3. Tunggu loading selesai → tekan **Enter** di menu **START GAME**.
+
+## Kontrol
+
+| Aksi | Tombol |
+|---|---|
+| Gerak kiri/kanan | `A` `D` atau `←` `→` |
+| Aim 8 arah | `W` `A` `S` `D` / panah |
+| **Tembak (manual, tahan)** | `J` atau `Z` atau klik-kiri |
+| Lock-aim (berdiri, bidik bebas) | `C` atau klik-kanan |
+| Lompat (tinggi variabel) | `Space` atau `K` |
+| Dash (i-frame, afterimage) | `Shift` atau `L` |
+| Spell card (butuh 100%) | `X` atau `U` |
+| Pause | `Esc` atau `P` |
+| Turun dari platform | `S` + lompat |
+
+Menu bisa pakai keyboard (`W/S`, `Enter`) **dan** mouse (klik tombol).
+
+## Yang sudah jalan (diuji di browser, bukan cuma ditulis)
+
+- **Fisika**: gravitasi 1500, coyote time 0.1 s, jump buffer 0.12 s, lompat tinggi
+  variabel, dash 0.17 s dengan invuln + afterimage, 3–4 platform satu arah (bisa dilalui
+  dari bawah, turun dengan `S`+lompat).
+- **Tembak manual**: lepas tombol = berhenti menembak. Tiga tingkat power (P1→P3, spread).
+- **Aim 8 arah** + lock-aim dengan reticle.
+- **Parry**: lompat di dekat orb pink → orb pecah, mantul ke atas, +500 skor, +25% spell.
+- **Spell**: Marisa = Master Spark (laser horizontal 1.1 s, menghapus peluru),
+  Reimu = Fantasy Seal (12 orb homing). Butuh gauge 100%.
+- **Graze**: lewat dekat peluru → +50 skor, +2.5% spell, percikan putih.
+- **Musuh**: 3 fairy, 2 spirit, grimoire — pola aimed/spread/ring/spiral.
+- **Mid-boss**: Enchanted Puppet (2 fase: spread aimed + ring orb pink parryable).
+- **Boss**: Nine-Tailed Kitsune (3 fase: fan, spiral ring, aimed+parry), HP bar bawah.
+- **Item**: red P (power), blue P (skor), gold star (max power), heart (nyawa),
+  spell bomb (+50%), rainbow (+25%), sakura (skor), yin-yang (shield), chest (3 hit).
+- **Stage**: banner STAGE START → wave → WARNING + mid-boss → wave → background
+  cross-fade ke bulan → WARNING + boss → STAGE CLEAR / GAME OVER.
+- **UI**: menu, character select, options (slider BGM/SFX, difficulty 4 tingkat,
+  fullscreen), HUD (hati, gauge spell, skor, hi-score `localStorage`, graze, progress),
+  pause, game over.
+- **Audio**: chiptune WebAudio (tembak, lompat, dash, parry, item, spell, ledakan) +
+  BGM loop 3 track (menu/stage/boss), volume mengikuti slider.
+
+## Kalau mau diubah
+
+Semua konstanta ada di bagian atas `index.html`:
+
+- `GRAV`, `MOVE`, `JUMP_V`, `DASH_SPEED` — rasa gerak.
+- `GROUND = 468`, `WORLD_W = 3600` — tinggi tanah & panjang stage.
+- `spawnEnemy(...)` / `enemyShoot(...)` — pola tembakan musuh.
+- `bossShoot(...)` — pola 2 fase puppet dan 3 fase kitsune.
+- `SPEED_BY_DIFF = [0.78, 1.0, 1.25, 1.5]` — pengali kecepatan peluru per difficulty.
+- `dropRandom(...)` — isi drop item.
+
+## Batas yang jujur
+
+- Suara butuh satu klik dulu (aturan browser, bukan bug).
+- Teks di 4 banner (STAGE START/WARNING/STAGE CLEAR/GAME OVER) sudah menempel di gambar,
+  jadi belum bisa diterjemahkan tanpa membuat banner baru.
+- Build Unity belum dibuat; versi ini HTML5 canvas (satu file, jalan di mana saja).
+
+## Update polish (revisi terakhir)
+
+**Tanah & kaki**: sprite Marisa/Reimu diekspor ulang dari master resolusi penuh dengan
+skala seragam (bukan disamakan tingginya per frame), jadi proporsi antar frame terjaga
+dan kaki selalu menapak tepat di `GROUND`/permukaan platform. Chest & lampion memakai
+jangkar bawah (dasar menempel di garis rumput). Lampion dibersihkan dari sisa cyan
+secara global (2.733 piksel dibuang, bentuk tidak bolong). Tile tanah divariasikan
+flip-nya selang-seling.
+
+**Arah hadap**: fairy/spirit/grimoire otomatis menghadap posisi pemain; bos menghadap
+pemain (seni aslinya menghadap kiri, jadi dibalik saat pemain di sisi kanan).
+
+**HUD**: panel gelap `rgba(15,10,30,.78)` + border emas di kiri-atas & kanan-atas, font
+14–19px monospace dengan shadow hitam. Teks `SPELL %` dipindah ke bawah bar (jarak 20px).
+Boss HP bar pindah ke **atas-tengah** dengan panel sendiri (nama + PHASE 1/2/3 terbaca).
+
+**Menu/UI**: HI-SCORE pindah ke pojok kanan-atas. Character select memakai padding dalam
+55px, highlight emas tipis + glow (bukan kotak cokelat). Options: slider memakai track
+kosong + isian emas + **satu** kursor bintang; teks petunjuk dinaikkan. Pause & Game Over
+memakai panel 520×340 di tengah; layar Game Over menampilkan banner GAME OVER di dalam panel.
+
+## Update: pose & mekanik baru (blok, jongkok, lari-nembak, parry)
+
+Sprite baru dipotong dari sheet "new poses" (Marisa & Reimu, 4 pose: jongkok,
+lari-sambil-nembak, blocking, parry) lalu dipasang ke game:
+
+- **Blok (tahan `B`)** — tameng sihir di depan; peluru musuh yang masuk radius 34 px
+  hancur dan tidak melukai. Guard 100 poin, terkuras 40/detik saat blok dan tiap
+  peluru yang diserap memakan 9 poin. Guard habis → **guard break**: stun 0,9 s
+  (tidak bisa blok, rentan) lalu pulih 26 poin/detik. Bar guard ada di panel HUD kiri.
+- **Jongkok (`S`)** — sprite crouch khusus, hitbox turun, gerak melambat.
+- **Lari sambil menembak** — otomatis memakai pose `runshoot` saat bergerak + tahan tembak.
+- **Parry** — saat parry berhasil (lompat dekat orb pink), pose `parry` tampil 0,32 s.

@@ -1,0 +1,2037 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gensokyo Side Story — Stage 1</title>
+<style>
+  :root { --bg:#06050d; --gold:#ffd27a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); overflow:hidden; user-select:none; }
+  #wrap { position:fixed; inset:0; display:grid; place-items:center; background:radial-gradient(circle at center, #140e24 0%, #05040a 100%); }
+  canvas {
+    display:block; background:#000; image-rendering:pixelated; image-rendering:crisp-edges;
+    width:100%; height:auto; max-height:100vh; max-width:177.78vh;
+    aspect-ratio:16/9; box-shadow:0 0 60px rgba(90,45,180,.38), 0 0 0 1px rgba(212,163,77,.28);
+    touch-action:none; cursor:default;
+  }
+  #hint {
+    position:fixed; left:50%; bottom:8px; transform:translateX(-50%);
+    color:#9a90bd; background:rgba(10,7,20,.68); border:1px solid rgba(212,163,77,.25);
+    padding:4px 12px; border-radius:4px; font:11px ui-monospace,Consolas,monospace;
+    pointer-events:none; transition:opacity .25s ease; white-space:nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="960" height="540"></canvas></div>
+<div id="hint">A/D gerak · S jongkok · B tahan blok · W/S aim · J/Klik tembak · C lock-aim · Space lompat/parry · Shift dash · X spell · H hitbox · Esc pause</div>
+<script>
+window.ASSET_DATA = null;
+</script>
+<script>
+(() => {
+"use strict";
+
+// ─────────────────────────────────────────────── konfigurasi dasar
+const W = 960, H = 540, GROUND = 468;
+const GRAV = 1520, MOVE = 305, JUMP_V = 625, DASH_SPEED = 760, DASH_TIME = 0.17, DASH_CD = 0.48;
+const COYOTE = 0.1, BUFFER = 0.12;
+const WORLD_W = 3600;
+
+const cvs = document.getElementById("game");
+const ctx = cvs.getContext("2d", { alpha: false });
+function fitCanvas() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cvs.width = Math.round(W * dpr);
+  cvs.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+}
+fitCanvas();
+window.addEventListener("resize", fitCanvas);
+
+// ─────────────────────────────────────────────── daftar aset
+const FILES = {
+  bg1: "bg1_temple_dusk_tile.jpg", bg2: "bg2_moon_menu.jpg", bg2clean: "bg2_moon_clean.jpg",
+  marisa_idle: "marisa_idle.png", marisa_run1: "marisa_run1.png", marisa_run2: "marisa_run2.png",
+  marisa_run3: "marisa_run3.png", marisa_jump: "marisa_jump.png", marisa_broom_dash: "marisa_broom_dash.png",
+  marisa_shoot_fwd: "marisa_shoot_fwd.png", marisa_shoot_diag: "marisa_shoot_diag.png",
+  reimu_idle: "reimu_idle.png", reimu_run1: "reimu_run1.png", reimu_run2: "reimu_run2.png",
+  reimu_run3: "reimu_run3.png", reimu_jump: "reimu_jump.png", reimu_air_dash: "reimu_air_dash.png",
+  reimu_shoot_fwd: "reimu_shoot_fwd.png", reimu_shoot_diag: "reimu_shoot_diag.png",
+  marisa_crouch: "marisa_crouch.png", marisa_runshoot: "marisa_runshoot.png",
+  marisa_block: "marisa_block.png", marisa_parry: "marisa_parry.png",
+  reimu_crouch: "reimu_crouch.png", reimu_runshoot: "reimu_runshoot.png",
+  reimu_block: "reimu_block.png", reimu_parry: "reimu_parry.png",
+  fairy_blue: "fairy_blue.png", fairy_red: "fairy_red.png", fairy_green: "fairy_green.png",
+  spirit_blue: "spirit_blue.png", spirit_red: "spirit_red.png", grimoire: "grimoire.png",
+  puppet_midboss: "puppet_midboss.png", kitsune_boss: "kitsune_boss.png",
+  star_bullet: "star_bullet.png", ofuda: "ofuda.png", parry_orb: "parry_orb.png",
+  danmaku_orb_red: "danmaku_orb_red.png", item_power_red: "item_power_red.png",
+  item_point_blue: "item_point_blue.png", item_life: "item_life.png", platform_grass: "platform_grass.png",
+  star_full_power: "star_full_power.png", heart_green: "heart_green.png", spell_bomb: "spell_bomb.png",
+  yin_yang_orb: "yin_yang_orb.png", sakura_blossom: "sakura_blossom.png", rainbow_orb: "rainbow_orb.png",
+  tile_ground: "tile_ground.png", chest: "chest.png", stone_lantern: "stone_lantern.png",
+  ui_btn_normal: "ui_btn_normal.png", ui_btn_highlight: "ui_btn_highlight.png",
+  ui_cursor_star: "ui_cursor_star.png", ui_checkbox_empty: "ui_checkbox_empty.png",
+  ui_checkbox_on: "ui_checkbox_on.png", ui_panel: "ui_panel.png", ui_bar_slider: "ui_bar_slider.png",
+  ui_bar_loading: "ui_bar_loading.png", ui_bar_boss_hp: "ui_bar_boss_hp.png",
+  ui_banner_stage_start: "ui_banner_stage_start.png", ui_banner_stage_clear: "ui_banner_stage_clear.png",
+  ui_banner_warning: "ui_banner_warning.png", ui_banner_gameover: "ui_banner_gameover.png"
+};
+const IMG = {}, KEYS = Object.keys(FILES);
+
+function srcOf(key) {
+  const f = FILES[key];
+  if (window.ASSET_DATA && window.ASSET_DATA[f]) return window.ASSET_DATA[f];
+  return "assets/" + f;
+}
+function loadAssets(done) {
+  let n = 0;
+  KEYS.forEach(k => {
+    const im = new Image();
+    im.onload = im.onerror = () => { IMG[k] = im; n++; G.loadingP = n / KEYS.length; if (n === KEYS.length) done(); };
+    im.src = srcOf(k);
+  });
+}
+const spr = k => IMG[k] && IMG[k].complete && IMG[k].naturalWidth ? IMG[k] : null;
+
+// ─────────────────────────────────────────────── math & easing helpers
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * clamp(t, 0, 1);
+const rand = (a, b) => a + Math.random() * (b - a);
+const dist2 = (ax, ay, bx, by) => (ax - bx) ** 2 + (ay - by) ** 2;
+const easeOutCubic = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const easeOutBack = t => {
+  const c1 = 1.70158, c3 = c1 + 1, x = clamp(t, 0, 1) - 1;
+  return 1 + c3 * x * x * x + c1 * x * x;
+};
+
+// ─────────────────────────────────────────────── helper gambar
+function drawH(key, cx, bottomY, h, flip, alpha, sx, sy) {
+  const im = spr(key); if (!im) return;
+  const w = h * im.width / im.height;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.translate(cx, bottomY);
+  ctx.scale((flip ? -1 : 1) * (sx || 1), sy || 1);
+  ctx.drawImage(im, -w / 2, -h, w, h);
+  ctx.restore();
+}
+function drawNat(key, cx, bottomY, flip, alpha, sx, sy, rot) {
+  const im = spr(key); if (!im) return;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.translate(cx, bottomY);
+  if (rot) ctx.rotate(rot);
+  ctx.scale((flip ? -1 : 1) * (sx || 1), sy || 1);
+  ctx.drawImage(im, -im.width / 2, -im.height);
+  ctx.restore();
+}
+function drawC(key, cx, cy, h, flip, alpha, rot) {
+  const im = spr(key); if (!im) return;
+  const w = h * im.width / im.height;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.translate(cx, cy);
+  if (rot) ctx.rotate(rot);
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(im, -w / 2, -h / 2, w, h);
+  ctx.restore();
+}
+function drawWH(key, x, y, w, h, alpha, flip) {
+  const im = spr(key); if (!im) return;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  if (flip) { ctx.translate(x + w, y); ctx.scale(-1, 1); ctx.drawImage(im, 0, 0, w, h); }
+  else ctx.drawImage(im, x, y, w, h);
+  ctx.restore();
+}
+function txt(s, x, y, size, color, align, weight, shadow) {
+  ctx.save();
+  ctx.font = (weight || "bold") + " " + size + 'px "Courier New", ui-monospace, monospace';
+  ctx.textAlign = align || "left";
+  ctx.textBaseline = "alphabetic";
+  const sh = shadow === undefined ? 1.6 : shadow;
+  if (sh > 0) {
+    ctx.fillStyle = "rgba(0,0,0,0.88)";
+    ctx.fillText(s, x + sh, y + sh);
+  }
+  ctx.fillStyle = color || "#fff";
+  ctx.fillText(s, x, y);
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────── audio (WebAudio chiptune)
+const Sound = {
+  ac: null, master: null, bgmGain: null, sfxGain: null, on: false, track: null, next: 0, step: 0,
+  init() {
+    if (this.ac) { if (this.ac.state === "suspended") this.ac.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ac = new AC();
+    this.master = this.ac.createGain(); this.master.gain.value = 0.9; this.master.connect(this.ac.destination);
+    this.bgmGain = this.ac.createGain(); this.bgmGain.connect(this.master);
+    this.sfxGain = this.ac.createGain(); this.sfxGain.connect(this.master);
+    this.setVol("bgm", Save.bgmVol); this.setVol("sfx", Save.sfxVol);
+    this.on = true;
+  },
+  setVol(which, v) {
+    if (!this.ac) return;
+    (which === "bgm" ? this.bgmGain : this.sfxGain).gain.value = v * 0.55;
+  },
+  blip(freq, dur, type, vol, slideTo) {
+    if (!this.on) return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type || "square";
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol === undefined ? 0.16 : vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.sfxGain); o.start(t); o.stop(t + dur + 0.02);
+  },
+  noise(dur, vol, hp) {
+    if (!this.on) return;
+    const t = this.ac.currentTime, len = Math.max(1, Math.floor(this.ac.sampleRate * dur));
+    const buf = this.ac.createBuffer(1, len, this.ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const s = this.ac.createBufferSource(); s.buffer = buf;
+    const g = this.ac.createGain(); g.gain.value = vol === undefined ? 0.14 : vol;
+    if (hp) { const f = this.ac.createBiquadFilter(); f.type = "highpass"; f.frequency.value = hp; s.connect(f); f.connect(g); }
+    else s.connect(g);
+    g.connect(this.sfxGain); s.start(t);
+  },
+  shoot() { this.blip(780, 0.065, "square", 0.08, 430); },
+  jump() { this.blip(410, 0.12, "square", 0.12, 740); },
+  land() { this.noise(0.06, 0.07, 260); },
+  dash() { this.noise(0.16, 0.12, 900); this.blip(230, 0.14, "sawtooth", 0.07, 120); },
+  parry() { this.blip(880, 0.07, "triangle", 0.18, 1320); this.blip(1320, 0.14, "triangle", 0.13, 1760); },
+  hit() { this.blip(240, 0.055, "square", 0.09, 110); },
+  phase() { this.blip(520, 0.22, "sawtooth", 0.15, 1040); this.noise(0.22, 0.12, 500); },
+  pickup() { this.blip(660, 0.06, "square", 0.11); setTimeout(() => this.blip(990, 0.08, "square", 0.1), 50); },
+  spell() { this.blip(120, 0.5, "sawtooth", 0.2, 920); this.noise(0.5, 0.16, 400); },
+  boom() { this.noise(0.3, 0.22, 120); this.blip(95, 0.28, "square", 0.12, 38); },
+  hurt() { this.blip(240, 0.24, "sawtooth", 0.19, 65); this.noise(0.18, 0.14, 200); },
+  menu() { this.blip(560, 0.045, "square", 0.075, 680); },
+  ok() { this.blip(720, 0.07, "square", 0.1); this.blip(1080, 0.1, "square", 0.09); },
+  setTrack(name) {
+    if (this.track === name) return;
+    this.track = name; this.step = 0; this.next = 0;
+  },
+  tickBGM() {
+    if (!this.on || !this.track) return;
+    const t = this.ac.currentTime;
+    if (this.next < t) this.next = t + 0.02;
+    const bpm = this.track === "boss" ? 150 : this.track === "menu" ? 102 : 132;
+    const spb = 60 / bpm / 2;
+    while (this.next < t + 0.25) {
+      const s = this.step % 16, when = this.next;
+      const roots = this.track === "boss" ? [55, 55, 82.4, 73.4] : [65.4, 65.4, 98, 87.3];
+      const root = roots[Math.floor(this.step / 16) % roots.length];
+      const notes = [0, 7, 12, 15, 12, 7, 3, 7];
+      const f = root * Math.pow(2, (notes[s % notes.length]) / 12);
+      this.note(f, spb * 0.9, "triangle", 0.05, when);
+      if (s % 4 === 0) this.note(root / 2, spb * 1.6, "square", 0.07, when);
+      if (s % 2 === 0) this.note(root * 2 * Math.pow(2, (s === 8 ? 12 : 0) / 12), spb * 0.5, "square", 0.022, when);
+      this.step++; this.next += spb;
+    }
+  },
+  note(f, dur, type, vol, when) {
+    const o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(vol, when + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    o.connect(g); g.connect(this.bgmGain); o.start(when); o.stop(when + dur + 0.02);
+  }
+};
+
+// ─────────────────────────────────────────────── simpan-simpanan
+const Save = {
+  key: "gensokyo_stage1_v1",
+  data: { hi: 0, bgmVol: 0.55, sfxVol: 0.7, diff: 1, fullscreen: false, char: "marisa" },
+  load() {
+    try { const d = JSON.parse(localStorage.getItem(this.key) || "{}"); Object.assign(this.data, d); } catch (e) {}
+  },
+  save() { try { localStorage.setItem(this.key, JSON.stringify(this.data)); } catch (e) {} }
+};
+Save.load();
+Object.defineProperty(Save, "hi", { get() { return this.data.hi; }, set(v) { this.data.hi = v; this.save(); } });
+Object.defineProperty(Save, "bgmVol", { get() { return this.data.bgmVol; }, set(v) { this.data.bgmVol = v; this.save(); } });
+Object.defineProperty(Save, "sfxVol", { get() { return this.data.sfxVol; }, set(v) { this.data.sfxVol = v; this.save(); } });
+Object.defineProperty(Save, "diff", { get() { return this.data.diff; }, set(v) { this.data.diff = v; this.save(); } });
+Object.defineProperty(Save, "fullscreen", { get() { return this.data.fullscreen; }, set(v) { this.data.fullscreen = v; this.save(); } });
+
+// ─────────────────────────────────────────────── input
+const KEY = {}, mouse = { x: 0, y: 0, down: false, dragSlider: null };
+const map = {
+  ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
+  a: "left", d: "right", w: "up", s: "down", A: "left", D: "right", W: "up", S: "down",
+  j: "shoot", z: "shoot", Z: "shoot", J: "shoot",
+  c: "lock", C: "lock",
+  " ": "jump", k: "jump", K: "jump",
+  Shift: "dash", l: "dash", L: "dash",
+  x: "spell", u: "spell", X: "spell", U: "spell",
+  Escape: "pause", p: "pause", P: "pause",
+  b: "block", B: "block",
+  Enter: "enter", q: "quit", Q: "quit", h: "hitbox", H: "hitbox"
+};
+addEventListener("keydown", e => {
+  const k = map[e.key] || map[e.key.toLowerCase()];
+  if (k) {
+    KEY[k] = true;
+    if (["jump", "shoot", "spell", "pause", "dash", "up", "down", "left", "right"].includes(k) || e.key === " ") e.preventDefault();
+    if (k === "pause") onPauseKey();
+    if (k === "enter") onEnter();
+    if (k === "quit" && G.scene === "pause") { switchScene("menu"); Sound.setTrack("menu"); Sound.menu(); }
+    if (k === "hitbox") { G.showHitbox = !G.showHitbox; Sound.menu(); }
+  }
+  Sound.init();
+}, { passive: false });
+addEventListener("keyup", e => {
+  const k = map[e.key] || map[e.key.toLowerCase()];
+  if (k) KEY[k] = false;
+});
+function canvasPos(ev) {
+  const r = cvs.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) / r.width * W, y: (ev.clientY - r.top) / r.height * H };
+}
+cvs.addEventListener("mousemove", ev => {
+  const p = canvasPos(ev); mouse.x = p.x; mouse.y = p.y;
+  if (G.scene === "options" && mouse.down && mouse.dragSlider) {
+    const v = clamp((p.x - (W / 2 - 40 + 24)) / 252, 0, 1);
+    Save[mouse.dragSlider] = v;
+    Sound.setVol(mouse.dragSlider === "bgmVol" ? "bgm" : "sfx", v);
+  }
+});
+cvs.addEventListener("mousedown", ev => {
+  Sound.init();
+  const p = canvasPos(ev); mouse.x = p.x; mouse.y = p.y;
+  if (ev.button === 0) {
+    mouse.down = true;
+    if (G.scene === "play") KEY.shoot = true;
+    onClick(p.x, p.y);
+  }
+  if (ev.button === 2) KEY.lock = true;
+});
+addEventListener("mouseup", ev => {
+  if (ev.button === 0) { mouse.down = false; mouse.dragSlider = null; KEY.shoot = false; }
+  if (ev.button === 2) KEY.lock = false;
+});
+cvs.addEventListener("contextmenu", e => e.preventDefault());
+
+// ─────────────────────────────────────────────── state global & efek juice
+const G = {
+  scene: "loading", sceneT: 0, fadeAlpha: 0, prevScene: "menu",
+  t: 0, loadingP: 0, displayLoadP: 0, bg: 0,
+  player: null, cam: 0, camLock: null,
+  bullets: [], ebullets: [], enemies: [], items: [], parts: [], chests: [], props: [], platforms: [],
+  rings: [], floats: [], muzzles: [], ambient: [],
+  boss: null, midboss: null, banner: null, bannerQ: [],
+  score: 0, displayScore: 0, graze: 0, weapon: 1, spell: 0, displaySpell: 0, lives: 3, bombs: 1,
+  displayBossHp: 1, bossTrailHp: 1, displayProg: 0,
+  progress: 0, waveT: 0, waveIdx: 0, midDone: false, bossSpawned: false, clear: false, dead: false,
+  flash: 0, hurtVignette: 0, shake: 0, hitstop: 0, showHitbox: false,
+  char: Save.data.char || "marisa", diff: Save.diff,
+  menuSel: 0, menuCursorY: 225, pauseSel: 0, overSel: 0, optSel: 0, resetArmed: 0,
+  stageT: 0, endScoreAnim: 0
+};
+const SPEED_BY_DIFF = [0.78, 1.0, 1.25, 1.5];
+const DIFF_NAME = ["EASY", "NORMAL", "HARD", "LUNATIC"];
+
+// Partikel atmosfer (kunang-kunang senja / bintang malam)
+for (let i = 0; i < 36; i++) {
+  G.ambient.push({
+    x: rand(0, W), y: rand(0, H - 60),
+    vx: rand(-22, -6), vy: rand(-8, 8),
+    r: rand(1.2, 2.8), phase: rand(0, 6.28),
+    col: i % 3 === 0 ? "#ffe9a8" : i % 3 === 1 ? "#ffb8e0" : "#b8dcff"
+  });
+}
+
+function switchScene(next) {
+  if (G.scene !== next) G.prevScene = G.scene;
+  G.scene = next;
+  G.sceneT = 0;
+  G.fadeAlpha = 0.65;
+  if (next === "pause") G.pauseSel = 0;
+  if (next === "gameover" || next === "stageclear") { G.overSel = 0; G.endScoreAnim = 0; }
+}
+
+// ─────────────────────────────────────────────── efek visual (rings, floats, muzzle)
+function spawnParticles(x, y, n, col, spd, life) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, Math.PI * 2), s = rand(0.28, 1) * (spd || 180);
+    G.parts.push({
+      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 45,
+      life: life || 0.45, t: 0, col: col || "#ffd27a", r: rand(1.6, 3.8)
+    });
+  }
+}
+function spawnHitSparks(x, y, ang, col, n) {
+  for (let i = 0; i < (n || 6); i++) {
+    const a = ang + rand(-0.7, 0.7), s = rand(110, 260);
+    G.parts.push({
+      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+      life: rand(0.16, 0.3), t: 0, col: col || "#fff3b8", r: rand(1.5, 3)
+    });
+  }
+}
+function spawnRing(x, y, maxR, col, dur, lw) {
+  G.rings.push({ x, y, r: 4, maxR: maxR || 42, col: col || "#ffd27a", t: 0, dur: dur || 0.28, lw: lw || 3 });
+}
+function spawnFloat(text, x, y, col, size) {
+  G.floats.push({ text, x, y, vy: -52, col: col || "#fff", size: size || 13, t: 0, dur: 0.78 });
+}
+function spawnMuzzle(x, y, col) {
+  G.muzzles.push({ x, y, col: col || "#ffe9a8", t: 0, dur: 0.08, r: 13 });
+}
+
+// ─────────────────────────────────────────────── pemain
+function makePlayer() {
+  const marisa = G.char === "marisa";
+  return {
+    x: 160, y: GROUND, vx: 0, vy: 0, face: 1, onGround: true, onPlat: false, coyote: 0, buffer: 0,
+    dashT: 0, dashCD: 0, invuln: 0, hp: 3, maxHp: 3, hitR: marisa ? 8 : 7,
+    anim: 0, shootT: 0, lockAim: false, aimX: 1, aimY: 0, after: [],
+    parryFlash: 0, parryCD: 0, ignorePlat: 0, marisa, recoil: 0, dust: 0, casting: 0, beam: 0,
+    sx: 1, sy: 1, hurtTimer: 0, crouch: false, crouchT: 0,
+    guard: 100, guardMax: 100, guardLock: 0, stun: 0, blocking: false, blockT: 0, parryT: 0
+  };
+}
+
+// ─────────────────────────────────────────────── entitas
+function addScore(n) { G.score += Math.round(n); if (G.score > Save.hi) Save.hi = G.score; }
+
+function shootBullet() {
+  const p = G.player, key = p.marisa ? "star_bullet" : "ofuda";
+  const ang = p.crouch ? (p.face > 0 ? 0 : Math.PI) : Math.atan2(p.aimY, p.aimX);
+  const spread = G.weapon === 1 ? [0] : G.weapon === 2 ? [-0.05, 0.05] : [-0.105, 0, 0.105];
+  const baseH = p.crouch ? 28 : 50;
+  const mx = p.x + Math.cos(ang) * 26, my = p.y - baseH + Math.sin(ang) * 14;
+  spawnMuzzle(mx, my, p.marisa ? (G.weapon >= 3 ? "#fff49c" : "#ffe97a") : "#ff9ec4");
+  spread.forEach((off, idx) => {
+    const a = ang + off;
+    const isMain = off === 0 || G.weapon === 2;
+    const col = p.marisa
+      ? (G.weapon >= 3 ? (idx === 1 ? "#fff7a8" : "#7ce8ff") : "#ffe46b")
+      : (isMain ? "#ff7ca8" : "#d6a8ff");
+    G.bullets.push({
+      x: mx, y: my,
+      vx: Math.cos(a) * (p.marisa ? 790 : 730), vy: Math.sin(a) * (p.marisa ? 790 : 730),
+      r: isMain ? 10 : 8, dmg: 2 + (G.weapon - 1) * 0.9,
+      key, ang: a, life: 0.92, homing: !p.marisa && off !== 0,
+      col, trail: [], lvl: G.weapon
+    });
+  });
+  p.recoil = 0.08;
+  if (!p.crouch) { p.sx = 0.94; p.sy = 1.05; }
+  Sound.shoot();
+}
+
+function spawnEnemy(type, x, y) {
+  const cfg = {
+    fairy_blue:     { spr: "fairy_blue",  hp: 6,  h: 68, pattern: "aimed",     rate: 1.65, score: 120, spd: 28 },
+    fairy_red:      { spr: "fairy_red",   hp: 6,  h: 68, pattern: "aimed",     rate: 1.45, score: 120, spd: 32 },
+    fairy_green:    { spr: "fairy_green", hp: 7,  h: 68, pattern: "spread3",   rate: 1.85, score: 140, spd: 26 },
+    fairy_gold:     { spr: "fairy_red",   hp: 11, h: 74, pattern: "burst3",    rate: 1.55, score: 220, spd: 34, tint: "hue-rotate(38deg) saturate(1.8) brightness(1.18)", aura: "#ffd27a" },
+    spirit_blue:    { spr: "spirit_blue", hp: 5,  h: 64, pattern: "ring4",     rate: 1.9,  score: 150, spd: 38 },
+    spirit_red:     { spr: "spirit_red",  hp: 8,  h: 60, pattern: "aimed2",    rate: 1.35, score: 180, spd: 42 },
+    spirit_purple:  { spr: "spirit_blue", hp: 10, h: 66, pattern: "parryMix",  rate: 1.6,  score: 240, spd: 52, tint: "hue-rotate(65deg) saturate(1.7) brightness(1.1)", aura: "#d08aff" },
+    grimoire:       { spr: "grimoire",    hp: 13, h: 73, pattern: "spiral",    rate: 1.05, score: 280, spd: 22 },
+    grimoire_elder: { spr: "grimoire",    hp: 20, h: 84, pattern: "doubleSpi", rate: 0.95, score: 420, spd: 18, tint: "hue-rotate(-40deg) saturate(1.6) brightness(1.15)", aura: "#ff729f" }
+  }[type];
+  G.enemies.push({
+    type, spr: cfg.spr, tint: cfg.tint || "", aura: cfg.aura || "", spd: cfg.spd || 26,
+    x, y, h: cfg.h, hp: cfg.hp, maxHp: cfg.hp, t: 0, phase: rand(0, 6.28),
+    pattern: cfg.pattern, rate: cfg.rate, cd: rand(0.45, cfg.rate), score: cfg.score,
+    flash: 0, kx: 0, ky: 0, hitScale: 1, dir: -1, dead: false, baseY: y
+  });
+}
+
+function damageEnemy(e, dmg, hitX, hitY, hitAng) {
+  if (!e || e.dead) return;
+  const d = Number(dmg);
+  if (!Number.isFinite(d) || d <= 0) return;
+  e.hp -= d;
+  e.flash = 0.1;
+  e.hitScale = 1.18;
+  const a = hitAng === undefined ? 0 : hitAng;
+  e.kx = clamp(e.kx + Math.cos(a) * 9, -14, 14);
+  e.ky = clamp(e.ky + Math.sin(a) * 6, -10, 10);
+  const fx = hitX === undefined ? e.x : hitX;
+  const fy = hitY === undefined ? e.y - e.h * 0.45 : hitY;
+  spawnHitSparks(fx, fy, a + Math.PI, "#ffe9a8", 5);
+  spawnRing(fx, fy, 20, "#fff2c2", 0.16, 2);
+  if (d >= 1.5) spawnFloat("-" + Math.round(d), fx + rand(-8, 8), fy - 10, "#fff2a8", 12);
+  Sound.hit();
+  if (!Number.isFinite(e.hp) || e.hp <= 0) killEnemy(e);
+}
+
+function killEnemy(e) {
+  if (!e || e.dead) return;
+  e.dead = true; e.hp = 0;
+  addScore(e.score || 100);
+  const cy = e.y - e.h * 0.45;
+  spawnParticles(e.x, cy, 18, "#ffd6f2", 240, 0.55);
+  spawnParticles(e.x, cy, 10, "#ffe97a", 180, 0.4);
+  spawnRing(e.x, cy, 52, "#ffd6f2", 0.28, 3.5);
+  spawnFloat("+" + (e.score || 100), e.x, cy - 14, "#ffd27a", 14);
+  G.shake = Math.max(G.shake, 0.35);
+  Sound.boom();
+  if (Math.random() < 0.48) dropRandom(e.x, cy);
+}
+
+function damageBoss(b, dmg, hitX, hitY, hitAng) {
+  if (!b || b.dead) return;
+  const d = Number(dmg);
+  if (!Number.isFinite(d) || d <= 0) return;
+  const prevPhase = b.phase;
+  b.hp -= d;
+  b.flash = 0.08;
+  b.hitScale = 1.07;
+  const a = hitAng === undefined ? 0 : hitAng;
+  b.kx = clamp(b.kx + Math.cos(a) * 5, -9, 9);
+  const fx = hitX === undefined ? b.x : hitX;
+  const fy = hitY === undefined ? b.y : hitY;
+  spawnHitSparks(fx, fy, a + Math.PI, "#ffcee6", 5);
+  spawnRing(fx, fy, 24, "#ffd9ef", 0.16, 2);
+  if (Math.random() < 0.45 && d >= 1.5) spawnFloat("-" + Math.round(d), fx + rand(-14, 14), fy - 12, "#ffe9a8", 12);
+  Sound.hit();
+
+  // Cek transisi fase bos!
+  const frac = clamp(b.hp / b.maxHp, 0, 1);
+  const nextPhase = b.kind === "puppet" ? (frac > 0.5 ? 0 : 1) : (frac > 0.66 ? 0 : frac > 0.33 ? 1 : 2);
+  if (nextPhase > prevPhase && b.hp > 0) {
+    b.phase = nextPhase;
+    G.hitstop = 0.07;
+    G.shake = 0.9;
+    G.flash = 0.25;
+    spawnRing(b.x, b.y, 160, "#ff9ec4", 0.45, 5);
+    spawnParticles(b.x, b.y, 26, "#ffd27a", 280, 0.65);
+    spawnFloat(nextPhase === 2 ? "FINAL PHASE!" : "PHASE " + (nextPhase + 1) + "!", b.x, b.y - 70, "#ff9ec4", 18);
+    // Hapus peluru dekat pemain biar adil saat transisi fase
+    G.ebullets = G.ebullets.filter(eb => dist2(eb.x, eb.y, G.player.x, G.player.y - 34) > 180 * 180);
+    Sound.phase();
+  }
+  if (!Number.isFinite(b.hp) || b.hp <= 0) killBoss(b);
+}
+
+function spawnItem(kind, x, y, vy) {
+  G.items.push({ kind, x, y, vy: vy === undefined ? -180 : vy, t: 0, r: 16, landed: false, life: 14 });
+}
+function spawnEbullet(x, y, ang, speed, kind) {
+  const d = SPEED_BY_DIFF[G.diff];
+  G.ebullets.push({
+    x, y, vx: Math.cos(ang) * speed * d, vy: Math.sin(ang) * speed * d,
+    r: kind === "parry" ? 13 : 8, kind: kind || "red", t: 0, grazed: false
+  });
+}
+
+// ─────────────────────────────────────────────── musuh: tembakan pola
+function enemyShoot(e, p) {
+  const py = p.y - (p.crouch ? 20 : 36);
+  const aim = Math.atan2(py - e.y, p.x - e.x);
+  switch (e.pattern) {
+    case "aimed": spawnEbullet(e.x, e.y, aim, 190); break;
+    case "aimed2": spawnEbullet(e.x, e.y, aim - 0.09, 210); spawnEbullet(e.x, e.y, aim + 0.09, 210); break;
+    case "spread3": for (let i = -1; i <= 1; i++) spawnEbullet(e.x, e.y, aim + i * 0.22, 180); break;
+    case "burst3":
+      spawnEbullet(e.x, e.y, aim, 230);
+      spawnEbullet(e.x, e.y, aim - 0.16, 195);
+      spawnEbullet(e.x, e.y, aim + 0.16, 195);
+      break;
+    case "ring4": for (let i = 0; i < 4; i++) spawnEbullet(e.x, e.y, e.phase + i * Math.PI / 2, 150); e.phase += 0.4; break;
+    case "parryMix":
+      spawnEbullet(e.x, e.y, aim, 185, "parry");
+      spawnEbullet(e.x, e.y, aim - 0.24, 175);
+      spawnEbullet(e.x, e.y, aim + 0.24, 175);
+      break;
+    case "spiral": spawnEbullet(e.x, e.y, e.phase, 165); spawnEbullet(e.x, e.y, e.phase + Math.PI, 165); e.phase += 0.5; break;
+    case "doubleSpi":
+      for (let i = 0; i < 3; i++) spawnEbullet(e.x, e.y, e.phase + i * 2.094, 175, i === 0 ? "parry" : "red");
+      e.phase += 0.45;
+      break;
+  }
+}
+
+// ─────────────────────────────────────────────── boss & midboss
+function makeBoss(kind) {
+  const isMid = kind === "puppet";
+  G.displayBossHp = 1; G.bossTrailHp = 1;
+  return {
+    kind, x: WORLD_W - 460, y: isMid ? 352 : 342, h: isMid ? 132 : 175,
+    hp: isMid ? 200 : 430, maxHp: isMid ? 200 : 430, t: 0, phase: 0, phaseT: 0,
+    cd: 1.2, flash: 0, kx: 0, hitScale: 1, dead: false,
+    name: isMid ? "ENCHANTED PUPPET" : "NINE-TAILED KITSUNE",
+    intro: 1.6, angle: 0, targetY: isMid ? 352 : 342
+  };
+}
+function bossShoot(b, p) {
+  const aim = Math.atan2((p.y - 40) - b.y, p.x - b.x);
+  if (b.kind === "puppet") {
+    if (b.phase === 0) {
+      for (let i = -2; i <= 2; i++) spawnEbullet(b.x - 40, b.y, aim + i * 0.17, 200);
+      b.cd = 1.15;
+    } else {
+      const n = 10;
+      for (let i = 0; i < n; i++) {
+        const a = b.angle + i * Math.PI * 2 / n;
+        spawnEbullet(b.x, b.y, a, 160, i % 3 === 0 ? "parry" : "red");
+      }
+      b.angle += 0.26;
+      b.cd = 1.45;
+    }
+  } else {
+    if (b.phase === 0) {
+      for (let i = -3; i <= 3; i++) spawnEbullet(b.x - 60, b.y, aim + i * 0.12, 210);
+      b.cd = 1.0;
+    } else if (b.phase === 1) {
+      const n = 14;
+      for (let i = 0; i < n; i++) {
+        const a = b.angle + i * Math.PI * 2 / n;
+        spawnEbullet(b.x, b.y, a, 150 + (i % 2) * 60, i % 4 === 0 ? "parry" : "red");
+      }
+      b.angle += 0.19;
+      b.cd = 1.15;
+    } else {
+      for (let k = 0; k < 3; k++) {
+        const a = aim + Math.sin(b.t * 2 + k) * 0.5;
+        spawnEbullet(b.x - 40, b.y - 20 + k * 20, a, 230);
+      }
+      const n = 8;
+      for (let i = 0; i < n; i++) spawnEbullet(b.x, b.y, b.angle + i * Math.PI * 2 / n, 130, "parry");
+      b.angle -= 0.3;
+      b.cd = 0.95;
+    }
+  }
+}
+
+// ─────────────────────────────────────────────── stage: platform, peti, properti
+function buildStage() {
+  G.platforms = []; G.chests = []; G.props = [];
+  const plats = [[620, 386, 190], [980, 330, 175], [1320, 392, 150], [1720, 344, 190], [2180, 386, 170], [2600, 332, 180]];
+  plats.forEach(([x, y, w]) => G.platforms.push({ x, y, w, h: 20 }));
+  [760, 1500, 2350, 2900].forEach(x => G.chests.push({ x, y: GROUND, hp: 3, t: 0, open: false, sx: 1, sy: 1 }));
+  [520, 1180, 1900, 2500, 3200].forEach(x => G.props.push({ x, h: 66 }));
+}
+
+// ─────────────────────────────────────────────── mulai game
+function startGame() {
+  Save.data.char = G.char; Save.save();
+  G.player = makePlayer();
+  G.bullets = []; G.ebullets = []; G.enemies = []; G.items = []; G.parts = [];
+  G.rings = []; G.floats = []; G.muzzles = [];
+  G.boss = null; G.midboss = null; G.banner = null; G.bannerQ = [];
+  G.score = 0; G.displayScore = 0; G.graze = 0; G.weapon = 1; G.spell = 0; G.displaySpell = 0;
+  G.lives = 3; G.bombs = 1; G.diff = Save.diff;
+  G.progress = 0; G.displayProg = 0; G.waveT = 0.6; G.waveIdx = 0;
+  G.midDone = false; G.bossSpawned = false; G.clear = false; G.dead = false;
+  G.flash = 0; G.hurtVignette = 0; G.shake = 0; G.hitstop = 0; G.cam = 0; G.camLock = null;
+  G.bg = 0; G.stageT = 0; G.endT = 0;
+  buildStage();
+  switchScene("play");
+  showBanner("ui_banner_stage_start", 2.0);
+  Sound.setTrack("stage");
+}
+function showBanner(key, dur) {
+  G.bannerQ.push({ key, t: 0, dur: dur || 1.8 });
+}
+
+// ─────────────────────────────────────────────── update pemain
+function updatePlayer(dt) {
+  const p = G.player;
+  // Jongkok saat di tanah + menekan S / ArrowDown (tidak sedang dash)
+  const wasCrouch = p.crouch;
+  p.crouch = p.onGround && KEY.down && p.dashT <= 0;
+  if (p.crouch && !wasCrouch) {
+    p.sx = 1.18; p.sy = 0.78;
+    spawnParticles(p.x, p.y, 4, "#cbb8ff", 65, 0.22);
+  }
+  p.crouchT = lerp(p.crouchT, p.crouch ? 1 : 0, dt * 18);
+
+  // ── BLOCK: tahan B -> tameng. Guard terkuras, kalau habis -> guard break (stun)
+  if (p.stun > 0) p.stun -= dt;
+  if (p.guardLock > 0) p.guardLock -= dt;
+  p.blocking = !!(KEY.block && p.onGround && p.dashT <= 0 && p.stun <= 0 && p.beam <= 0);
+  if (p.blocking) {
+    p.crouch = false;
+    p.guard = Math.max(0, p.guard - dt * 40);
+    if (p.guard <= 0) {
+      p.stun = 0.9; p.guardLock = 1.4; p.blocking = false;
+      spawnParticles(p.x, p.y - 30, 12, "#ffd27a", 190, 0.45);
+      spawnRing(p.x, p.y - 30, 46, "#ffd27a", 0.3, 3);
+      Sound.hurt(); G.shake = 0.5;
+    }
+  } else if (p.guardLock <= 0) {
+    p.guard = Math.min(p.guardMax, p.guard + dt * 26);
+  }
+  if (p.parryT > 0) p.parryT -= dt;
+
+  if (p.dashT > 0) {
+    p.dashT -= dt;
+    p.vx = p.face * DASH_SPEED;
+    p.vy = 0;
+    p.after.push({ x: p.x, y: p.y, t: 0.22, face: p.face });
+    if (p.dashT <= 0) { p.vx *= 0.4; p.dashCD = DASH_CD; }
+  } else {
+    let ax = 0;
+    if (KEY.left) ax -= 1;
+    if (KEY.right) ax += 1;
+    if (p.blocking) {
+      if (ax !== 0) p.face = ax;                 // boleh balik badan, tapi tidak jalan
+      p.vx *= Math.pow(0.0004, dt);
+    } else if (p.crouch) {
+      if (ax !== 0) p.face = ax;
+      p.vx *= Math.pow(0.0004, dt);
+    } else if (ax !== 0 && !KEY.lock) {
+      p.face = ax;
+      p.vx = lerp(p.vx, ax * MOVE, dt * 20);
+    } else if (!KEY.lock) {
+      p.vx *= Math.pow(0.0005, dt);
+    } else {
+      p.vx *= Math.pow(0.002, dt);
+    }
+    if (KEY.lock && ax !== 0) p.face = ax;
+    p.vy += GRAV * dt;
+  }
+
+  // aim 8 arah
+  let ax = 0, ay = 0;
+  if (KEY.left) ax = -1;
+  if (KEY.right) ax = 1;
+  if (KEY.up) ay = -1;
+  if (KEY.down) ay = 1;
+  if (!ax && !ay) { ax = p.face; ay = 0; }
+  if (ax && ay) { ay *= 0.7071; ax = Math.sign(ax) * 0.7071; }
+  p.aimX = ax; p.aimY = ay;
+
+  // lompat: coyote + buffer
+  if (p.onGround) p.coyote = COYOTE; else p.coyote -= dt;
+  if (KEY.jump) p.buffer = BUFFER; else p.buffer -= dt;
+  if (p.buffer > 0 && p.coyote > 0 && p.dashT <= 0) {
+    const dropping = KEY.down && p.onPlat;
+    if (dropping) {
+      p.ignorePlat = 0.25; p.buffer = 0; p.onGround = false; p.onPlat = false;
+    } else {
+      p.vy = -JUMP_V; p.onGround = false; p.coyote = 0; p.buffer = 0;
+      p.sx = 0.8; p.sy = 1.24;
+      Sound.jump();
+      spawnParticles(p.x, p.y, 7, "#cbb8ff", 95, 0.32);
+    }
+  }
+  if (!KEY.jump && p.vy < 0) p.vy *= Math.pow(0.02, dt);
+
+  // dash
+  if (KEY.dash && p.dashCD <= 0 && p.dashT <= 0) {
+    p.dashT = DASH_TIME; p.dashCD = 0; p.invuln = Math.max(p.invuln, DASH_TIME + 0.06);
+    p.sx = 1.28; p.sy = 0.78;
+    Sound.dash();
+    spawnParticles(p.x, p.y - 30, 10, "#9fd8ff", 160, 0.32);
+    spawnRing(p.x, p.y - 32, 32, "#9fd8ff", 0.2, 2.5);
+  }
+  if (p.dashCD > 0) p.dashCD -= dt;
+
+  // gerak + tabrakan platform satu arah
+  p.x = clamp(p.x + p.vx * dt, 20, WORLD_W - 20);
+  const prevY = p.y, wasGround = p.onGround;
+  p.y += p.vy * dt;
+  p.onGround = false; p.onPlat = false;
+  if (p.ignorePlat > 0) p.ignorePlat -= dt;
+  if (p.y >= GROUND) { p.y = GROUND; p.vy = 0; p.onGround = true; }
+  if (p.vy >= 0 && p.ignorePlat <= 0) {
+    for (const pl of G.platforms) {
+      if (p.x > pl.x - 10 && p.x < pl.x + pl.w + 10) {
+        if (prevY <= pl.y + 4 && p.y >= pl.y) { p.y = pl.y; p.vy = 0; p.onGround = true; p.onPlat = true; }
+      }
+    }
+  }
+  // Efek mendarat (squash & dust puff)
+  if (!wasGround && p.onGround) {
+    p.sx = 1.22; p.sy = 0.8;
+    Sound.land();
+    spawnParticles(p.x, p.y, 6, p.onPlat ? "#9be88c" : "#cbb8ff", 85, 0.28);
+  }
+
+  // Smooth squash-stretch spring back
+  p.sx = lerp(p.sx, 1, dt * 14);
+  p.sy = lerp(p.sy, 1, dt * 14);
+  if (p.hurtTimer > 0) p.hurtTimer -= dt;
+
+  // tembak manual
+  p.shootT -= dt;
+  if (KEY.shoot && p.shootT <= 0 && p.dashT <= 0) {
+    shootBullet(); p.shootT = 0.088;
+  }
+  if (p.recoil > 0) p.recoil -= dt;
+  if (p.invuln > 0) p.invuln -= dt;
+  if (p.parryFlash > 0) p.parryFlash -= dt;
+
+  // spell
+  if (KEY.spell && G.spell >= 100 && p.casting <= 0 && p.beam <= 0) castSpell();
+
+  // animasi
+  p.anim += dt * (Math.abs(p.vx) > 20 && p.onGround ? 11.5 : 6);
+  p.state = p.parryT > 0 ? "parry"
+    : p.blocking ? "block"
+    : p.dashT > 0 ? "dash"
+    : !p.onGround ? "air"
+    : p.crouch ? "crouch"
+    : Math.abs(p.vx) > 20 ? "run" : "idle";
+
+  // debu kaki
+  if (p.state === "run") {
+    p.dust += dt;
+    if (p.dust > 0.11) { p.dust = 0; spawnParticles(p.x - p.face * 8, p.y, 1, "#8f83b0", 55, 0.3); }
+  }
+  p.after = p.after.filter(a => { a.t -= dt; return a.t > 0; });
+}
+
+function castSpell() {
+  const p = G.player;
+  G.spell = 0;
+  p.invuln = Math.max(p.invuln, 1.9);
+  G.flash = 0.4; G.shake = 1.0; G.hitstop = 0.05;
+  Sound.spell();
+  spawnRing(p.x, p.y - 40, 180, p.marisa ? "#ffe97a" : "#ff9ec4", 0.4, 5);
+  spawnFloat(p.marisa ? "MASTER SPARK!" : "FANTASY SEAL!", p.x, p.y - 90, p.marisa ? "#ffe97a" : "#ff9ec4", 18);
+  addScore(60 * G.ebullets.length);
+  G.ebullets.forEach(b => {
+    G.parts.push({ x: b.x, y: b.y, vx: rand(-70, 70), vy: rand(-100, 30), life: 0.5, t: 0, col: "#ffe9a8", r: 3 });
+  });
+  G.ebullets = [];
+  if (p.marisa) { p.beam = 1.15; } else {
+    for (let i = 0; i < 12; i++) {
+      G.bullets.push({
+        x: p.x, y: p.y - 46, vx: Math.cos(i / 12 * 6.283) * 260, vy: Math.sin(i / 12 * 6.283) * 260,
+        r: 14, dmg: 2.5, key: "yin_yang_orb", homing: true, life: 2.5
+      });
+    }
+  }
+}
+
+// ─────────────────────────────────────────────── update game
+function updateAmbient(dt) {
+  for (const a of G.ambient) {
+    a.x += a.vx * dt;
+    a.y += (a.vy + Math.sin(G.t * 1.5 + a.phase) * 10) * dt;
+    if (a.x < -10) { a.x = W + 10; a.y = rand(20, H - 70); }
+    if (a.y < 10) a.y = H - 80;
+    if (a.y > H - 65) a.y = 20;
+  }
+}
+
+function updateEffects(dt) {
+  for (const q of G.parts) { q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 420 * dt; q.vx *= 0.98; }
+  G.parts = G.parts.filter(q => q.t < q.life);
+  for (const r of G.rings) { r.t += dt; r.r = lerp(4, r.maxR, easeOutCubic(r.t / r.dur)); }
+  G.rings = G.rings.filter(r => r.t < r.dur);
+  for (const f of G.floats) { f.t += dt; f.y += f.vy * dt; f.vy *= 0.94; }
+  G.floats = G.floats.filter(f => f.t < f.dur);
+  for (const m of G.muzzles) m.t += dt;
+  G.muzzles = G.muzzles.filter(m => m.t < m.dur);
+}
+
+function updateGame(dt) {
+  // Smooth HUD lerping berjalan bahkan saat hitstop
+  G.displayScore = lerp(G.displayScore, G.score, dt * 14);
+  if (Math.abs(G.score - G.displayScore) < 1) G.displayScore = G.score;
+  G.displaySpell = lerp(G.displaySpell, G.spell, dt * 12);
+  G.displayProg = lerp(G.displayProg, G.progress, dt * 8);
+  const activeBoss = G.boss || G.midboss;
+  if (activeBoss && !activeBoss.dead) {
+    const targetFrac = clamp(activeBoss.hp / activeBoss.maxHp, 0, 1);
+    G.displayBossHp = lerp(G.displayBossHp, targetFrac, dt * 14);
+    G.bossTrailHp = lerp(G.bossTrailHp, G.displayBossHp, dt * 3.5);
+  }
+  if (G.flash > 0) G.flash = Math.max(0, G.flash - dt * 2.2);
+  if (G.hurtVignette > 0) G.hurtVignette = Math.max(0, G.hurtVignette - dt * 1.8);
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 3.2);
+
+  // Hit-stop freeze frame (juicy impact!)
+  if (G.hitstop > 0) {
+    G.hitstop -= dt;
+    updateEffects(dt * 0.35);
+    return;
+  }
+
+  const p = G.player;
+  G.stageT += dt;
+  if (!G.dead && !G.clear) updatePlayer(dt);
+
+  if (G.boss || G.midboss) {
+    p.x = clamp(p.x, G.cam + 40, WORLD_W - 170);
+  }
+  // Kamera halus dengan sedikit look-ahead
+  const lookAhead = (G.boss || G.midboss) ? 0 : p.face * 45;
+  const target = clamp(p.x - 330 + lookAhead, 0, WORLD_W - W);
+  G.cam += (target - G.cam) * Math.min(1, dt * 6.5);
+  if (G.midboss || G.boss) G.cam += ((WORLD_W - W) - G.cam) * Math.min(1, dt * 2.5);
+
+  const bossGate = WORLD_W - W;
+  G.progress = clamp(G.cam / bossGate, 0, 1);
+  if (!G.dead && !G.clear) {
+    if (G.progress > 0.44 && !G.midDone && !G.midboss && !G.boss && G.enemies.length < 6) {
+      showBanner("ui_banner_warning", 1.6);
+      G.midboss = makeBoss("puppet");
+      G.midboss.x = WORLD_W - 420; G.midboss.y = 352;
+      Sound.setTrack("boss");
+    }
+    if (G.progress > 0.96 && !G.midDone && !G.midboss && !G.boss && !G.bossSpawned) {
+      showBanner("ui_banner_warning", 1.6);
+      G.midboss = makeBoss("puppet");
+      G.midboss.x = WORLD_W - 420; G.midboss.y = 352;
+      Sound.setTrack("boss");
+    }
+    if (G.progress > 0.998 && G.midDone && !G.bossSpawned) {
+      G.bossSpawned = true;
+      showBanner("ui_banner_warning", 1.8);
+      G.boss = makeBoss("kitsune");
+      G.boss.x = WORLD_W - 430; G.boss.y = 342;
+      Sound.setTrack("boss");
+    }
+    if (G.progress > 0.6) G.bg = Math.min(1, G.bg + dt * 0.35);
+  }
+
+  // spawn gelombang (lebih variatif & seru)
+  if (!G.midboss && !G.boss && !G.dead && !G.clear) {
+    G.waveT -= dt;
+    if (G.waveT <= 0 && G.enemies.length < 9) {
+      const waves = [
+        ["fairy_blue", "fairy_blue", "fairy_red", "spirit_blue"],
+        ["fairy_green", "fairy_gold", "fairy_green"],
+        ["fairy_red", "spirit_purple", "grimoire"],
+        ["spirit_blue", "spirit_red", "fairy_blue", "fairy_red"],
+        ["fairy_gold", "grimoire_elder", "spirit_purple"],
+        ["fairy_green", "spirit_red", "grimoire", "fairy_blue"]
+      ];
+      const w = waves[G.waveIdx % waves.length];
+      G.waveIdx++;
+      w.forEach((t, i) => spawnEnemy(t, clamp(p.x + 560 + i * 82, 200, WORLD_W - 120), rand(245, 370)));
+      G.waveT = 3.5;
+    }
+  }
+
+  // musuh biasa
+  for (const e of G.enemies) {
+    if (e.dead || !Number.isFinite(e.hp) || e.hp <= 0) { e.dead = true; continue; }
+    e.t += dt;
+    e.y = e.baseY + Math.sin(e.t * 1.8 + e.phase) * 26;
+    e.x += Math.cos(e.t * 0.8 + e.phase) * 22 * dt - (e.spd || 26) * dt;
+    e.kx = lerp(e.kx, 0, dt * 14);
+    e.ky = lerp(e.ky, 0, dt * 14);
+    e.hitScale = lerp(e.hitScale, 1, dt * 16);
+    e.cd -= dt;
+    if (e.x < G.cam - 120) e.x = G.cam - 120;
+    if (e.cd <= 0 && !e.dead && e.hp > 0 && e.x > G.cam - 40 && e.x < G.cam + W + 60) {
+      enemyShoot(e, p); e.cd = e.rate * rand(0.85, 1.2);
+    }
+    if (e.flash > 0) e.flash -= dt;
+  }
+  G.enemies = G.enemies.filter(e => !e.dead && Number.isFinite(e.hp) && e.hp > 0);
+
+  // peti animasi hit
+  for (const c of G.chests) {
+    if (c.t > 0) c.t = Math.max(0, c.t - dt);
+    c.sx = lerp(c.sx, 1, dt * 14);
+    c.sy = lerp(c.sy, 1, dt * 14);
+  }
+
+  // peluru pemain
+  for (const b of G.bullets) {
+    for (const e of G.enemies) {
+      if (!e.dead && e.hp > 0 && dist2(b.x, b.y, e.x, e.y - e.h * 0.5) < (e.h * 0.52) ** 2) {
+        b.life = 0;
+        damageEnemy(e, b.dmg, b.x, b.y, b.ang);
+        break;
+      }
+    }
+    if (b.life > 0) {
+      for (const c of G.chests) {
+        if (c.open) continue;
+        if (dist2(b.x, b.y, c.x, GROUND - 22) < 34 * 34) {
+          c.hp -= b.dmg; b.life = 0; c.t = 0.12; c.sx = 1.2; c.sy = 0.82;
+          spawnHitSparks(b.x, b.y, b.ang + Math.PI, "#e6be82", 4);
+          Sound.hit();
+          if (c.hp <= 0) {
+            c.open = true; Sound.boom();
+            spawnParticles(c.x, GROUND - 26, 18, "#ffd27a", 230, 0.6);
+            spawnRing(c.x, GROUND - 26, 46, "#ffd27a", 0.28, 3);
+            spawnFloat("+80", c.x, GROUND - 50, "#ffd27a", 13);
+            dropRandom(c.x, GROUND - 40);
+            addScore(80);
+          }
+          break;
+        }
+      }
+    }
+    const tgt = G.boss || G.midboss;
+    if (b.life > 0 && tgt && !tgt.dead && tgt.intro <= 0 && dist2(b.x, b.y, tgt.x, tgt.y) < (tgt.h * 0.52) ** 2) {
+      b.life = 0;
+      damageBoss(tgt, b.dmg, b.x, b.y, b.ang);
+    }
+    if (b.homing && b.life > 0) {
+      const list = G.enemies.filter(e => !e.dead && e.hp > 0).concat(tgt && !tgt.dead ? [tgt] : []);
+      if (list.length) {
+        let best = null, bd = 1e9;
+        for (const e of list) { const d = dist2(b.x, b.y, e.x, e.y); if (d < bd) { bd = d; best = e; } }
+        if (best) {
+          const a = Math.atan2(best.y - (best.h || 60) * 0.35 - b.y, best.x - b.x);
+          b.vx += Math.cos(a) * 950 * dt; b.vy += Math.sin(a) * 950 * dt;
+          const sp = Math.hypot(b.vx, b.vy), mx = 520;
+          if (sp > mx) { b.vx *= mx / sp; b.vy *= mx / sp; }
+        }
+      }
+    }
+    if (b.trail) { b.trail.push({ x: b.x, y: b.y }); if (b.trail.length > 6) b.trail.shift(); }
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+  }
+  G.bullets = G.bullets.filter(b => b.life > 0 && b.x > G.cam - 80 && b.x < G.cam + W + 80);
+
+  // bos: update
+  [G.midboss, G.boss].forEach(b => {
+    if (!b) return;
+    if (b.dead) {
+      if (b.removeT > 0) { b.removeT -= dt; if (b.removeT <= 0) { if (b.kind === "puppet") G.midboss = null; else G.boss = null; } }
+      return;
+    }
+    b.t += dt;
+    b.kx = lerp(b.kx, 0, dt * 12);
+    b.hitScale = lerp(b.hitScale, 1, dt * 14);
+    if (b.intro > 0) { b.intro -= dt; b.y += (b.targetY - b.y) * Math.min(1, dt * 4); return; }
+    b.y = b.targetY + Math.sin(b.t * 1.2) * 18;
+    b.x = WORLD_W - 430 + Math.sin(b.t * 0.6) * 26;
+    b.cd -= dt;
+    if (b.cd <= 0 && !G.dead) bossShoot(b, p);
+    if (b.flash > 0) b.flash -= dt;
+  });
+
+  // peluru musuh: gerak, graze, tabrakan (hitbox turun saat jongkok!)
+  const pHitY = p.y - (p.crouch ? 20 : 34);
+  for (const b of G.ebullets) {
+    b.x += b.vx * dt; b.y += b.vy * dt; b.t += dt;
+    const d = dist2(b.x, b.y, p.x, pHitY);
+    // tameng: peluru yang masuk radius depan hancur, guard berkurang
+    if (p.blocking && p.guard > 0 && d < (b.r + 34) ** 2) {
+      b.dead = true;
+      p.guard = Math.max(0, p.guard - 9);
+      spawnParticles(b.x, b.y, 6, "#ffe9a8", 170, 0.3);
+      spawnRing(b.x, b.y, 26, "#ffd27a", 0.2, 2);
+      Sound.blip(320, 0.06, "square", 0.08);
+      continue;
+    }
+    if (!G.dead && p.invuln <= 0 && d < (b.r + p.hitR) ** 2) hurtPlayer();
+    else if (!b.grazed && !G.dead && d < (b.r + 28) ** 2) {
+      b.grazed = true; G.graze++; addScore(50); G.spell = Math.min(100, G.spell + 2.5);
+      spawnParticles(b.x, b.y, 3, "#a8f0ff", 100, 0.25);
+      spawnRing(p.x, p.y - 34, 24, "#a8f0ff", 0.18, 1.5);
+      Sound.blip(1280, 0.045, "triangle", 0.05);
+    }
+  }
+  G.ebullets = G.ebullets.filter(b => !b.dead && b.x > G.cam - 80 && b.x < G.cam + W + 80 && b.y > -60 && b.y < H + 60);
+
+  // parry: lompat dekat orb pink
+  if (KEY.jump && !p.onGround && p.parryCD <= 0) {
+    for (const b of G.ebullets) {
+      if (b.kind !== "parry") continue;
+      if (dist2(b.x, b.y, p.x, p.y - 34) < 50 * 50) {
+        b.dead = true; p.parryCD = 0.28; p.vy = -JUMP_V * 0.88;
+        p.sx = 0.78; p.sy = 1.28;
+        addScore(500); G.spell = Math.min(100, G.spell + 25);
+        p.parryFlash = 0.25; p.parryT = 0.32; G.flash = 0.16; G.hitstop = 0.048; G.shake = 0.45;
+        Sound.parry();
+        spawnParticles(b.x, b.y, 20, "#ffd9ef", 270, 0.5);
+        spawnRing(b.x, b.y, 64, "#ff7cd6", 0.3, 4);
+        spawnFloat("PARRY! +500", b.x, b.y - 16, "#ff9ee2", 15);
+        break;
+      }
+    }
+  }
+  G.ebullets = G.ebullets.filter(b => !b.dead);
+  if (p.parryCD > 0) p.parryCD -= dt;
+
+  // item
+  for (const it of G.items) {
+    it.t += dt; it.life -= dt;
+    if (!it.landed) {
+      it.vy += GRAV * 0.45 * dt; it.y += it.vy * dt;
+      if (it.y > GROUND - 12) { it.y = GROUND - 12; it.vy = 0; it.landed = true; }
+    }
+    const near = dist2(it.x, it.y, p.x, p.y - 30) < 34 * 34;
+    if (near && !G.dead) { collect(it); it.done = true; }
+  }
+  G.items = G.items.filter(i => !i.done && i.life > 0);
+
+  // beam marisa
+  if (p.beam > 0) {
+    p.beam -= dt;
+    G.shake = Math.max(G.shake, 0.3);
+    for (const e of G.enemies)
+      if (!e.dead && Math.abs(e.y - e.h * 0.4 - (p.y - 44)) < 90 && e.x > p.x) damageEnemy(e, 60 * dt, e.x, e.y - 30, 0);
+    [G.midboss, G.boss].forEach(b => {
+      if (b && !b.dead && b.x > p.x && Math.abs(b.y - (p.y - 44)) < 150) damageBoss(b, 120 * dt, b.x - 20, b.y, 0);
+    });
+    G.ebullets = G.ebullets.filter(b => !(b.x > p.x && Math.abs(b.y - (p.y - 44)) < 75));
+  }
+  if (p.casting > 0) p.casting -= dt;
+  G.enemies = G.enemies.filter(e => !e.dead && Number.isFinite(e.hp) && e.hp > 0);
+
+  updateEffects(dt);
+
+  // banner
+  if (!G.banner && G.bannerQ.length) { G.banner = G.bannerQ.shift(); G.banner.t = 0; }
+  if (G.banner) {
+    G.banner.t += dt;
+    if (G.banner.t > G.banner.dur) G.banner = null;
+  }
+
+  // menang / kalah
+  if (!G.dead && !G.clear && G.boss && G.boss.dead) {
+    G.clear = true; G.endT = 0;
+    showBanner("ui_banner_stage_clear", 2.4);
+  }
+  if (G.dead && !G.clear) {
+    G.endT = (G.endT || 0) + dt;
+    if (G.endT > 1.4 && G.scene === "play") { switchScene("gameover"); Sound.setTrack("menu"); }
+  } else if (G.clear) {
+    G.endT = (G.endT || 0) + dt;
+    if (G.endT > 1.7 && G.scene === "play") { switchScene("stageclear"); Sound.setTrack("menu"); }
+  }
+}
+
+function dropRandom(x, y) {
+  const pool = ["item_power_red", "item_point_blue", "heart_green", "spell_bomb", "sakura_blossom",
+    "rainbow_orb", "yin_yang_orb", "item_life", "star_full_power"];
+  const kind = pool[Math.floor(Math.random() * pool.length)];
+  spawnItem(kind, x, y);
+}
+
+function collect(it) {
+  Sound.pickup();
+  spawnParticles(it.x, it.y, 10, "#ffe9a8", 160, 0.42);
+  spawnRing(it.x, it.y, 32, "#ffe9a8", 0.22, 2);
+  switch (it.kind) {
+    case "item_power_red": G.weapon = Math.min(3, G.weapon + 1); addScore(50); spawnFloat("POWER UP!", it.x, it.y - 12, "#ff7878", 13); break;
+    case "star_full_power": G.weapon = 3; G.player.invuln = Math.max(G.player.invuln, 1.5); addScore(200); spawnFloat("MAX POWER!", it.x, it.y - 12, "#ffe97a", 14); break;
+    case "item_point_blue": addScore(500); spawnFloat("+500", it.x, it.y - 12, "#7cc8ff", 13); break;
+    case "heart_green": case "item_life": G.lives = Math.min(G.player.maxHp, G.lives + 1); G.player.hp = G.lives; addScore(100); spawnFloat("+1 LIFE!", it.x, it.y - 12, "#7cf0a4", 14); break;
+    case "spell_bomb": G.spell = Math.min(100, G.spell + 50); spawnFloat("SPELL +50%", it.x, it.y - 12, "#c8a2ff", 13); break;
+    case "rainbow_orb": G.spell = Math.min(100, G.spell + 25); spawnFloat("SPELL +25%", it.x, it.y - 12, "#e8b8ff", 13); break;
+    case "sakura_blossom": { const pts = 300 * Math.max(1, Math.round(G.spell / 25)); addScore(pts); spawnFloat("+" + pts, it.x, it.y - 12, "#ffb8dc", 13); break; }
+    case "yin_yang_orb": G.player.invuln = Math.max(G.player.invuln, 5); spawnFloat("SHIELD 5s!", it.x, it.y - 12, "#d6b8ff", 14); break;
+    default: addScore(100);
+  }
+}
+
+function hurtPlayer() {
+  const p = G.player;
+  if (p.invuln > 0 || G.dead) return;
+  G.lives--; p.hp = G.lives;
+  p.invuln = 1.65; p.hurtTimer = 0.28;
+  p.vx = -p.face * 210; p.vy = -210;
+  p.sx = 1.25; p.sy = 0.78;
+  G.shake = 1.2; G.flash = 0.28; G.hurtVignette = 0.85; G.hitstop = 0.065;
+  Sound.hurt();
+  spawnParticles(p.x, p.y - 34, 22, "#ff6896", 240, 0.55);
+  spawnRing(p.x, p.y - 34, 72, "#ff4d6d", 0.32, 4);
+  spawnFloat("OUCH!", p.x, p.y - 72, "#ff6896", 15);
+  if (G.lives <= 0) {
+    G.dead = true; G.endT = 0;
+    showBanner("ui_banner_gameover", 2.2);
+  }
+}
+
+function killBoss(b) {
+  if (!b || b.dead) return;
+  b.dead = true; b.hp = 0;
+  const pts = b.kind === "puppet" ? 2500 : 8000;
+  addScore(pts);
+  G.shake = 1.6; G.flash = 0.55; G.hitstop = 0.12;
+  Sound.boom();
+  spawnRing(b.x, b.y, 190, "#ffe9a8", 0.5, 6);
+  spawnRing(b.x, b.y, 120, "#ff9ec4", 0.38, 4);
+  spawnFloat("+" + pts, b.x, b.y - 40, "#ffe97a", 20);
+  for (let i = 0; i < 45; i++) spawnParticles(b.x + rand(-75, 75), b.y + rand(-75, 75), 3, i % 2 ? "#ffd27a" : "#ff9ec4", 280, 0.75);
+  b.removeT = 0.9;
+  if (b.kind === "puppet") {
+    G.midDone = true; Sound.setTrack("stage");
+  } else {
+    for (let i = 0; i < 6; i++) spawnItem(["item_power_red", "heart_green", "spell_bomb"][i % 3], b.x + rand(-40, 40), b.y, -220);
+  }
+}
+
+// ─────────────────────────────────────────────── gambar dunia
+function drawAmbient() {
+  ctx.save();
+  for (const a of G.ambient) {
+    ctx.globalAlpha = 0.35 + 0.35 * Math.sin(G.t * 3 + a.phase);
+    ctx.fillStyle = a.col;
+    ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, 6.283); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBackground() {
+  const bgW = 1600;
+  const off1 = (G.cam * 0.35) % bgW;
+  drawWH("bg1", -off1, 0, bgW, H);
+  drawWH("bg1", -off1 + bgW, 0, bgW, H);
+  if (G.bg > 0) {
+    drawWH("bg2", 0, 0, W, H, Math.min(1, G.bg));
+  }
+  ctx.save(); ctx.globalAlpha = 0.18; ctx.fillStyle = "#0a0713"; ctx.fillRect(0, 0, W, H); ctx.restore();
+  drawAmbient();
+}
+
+function drawWorld() {
+  ctx.save();
+  if (G.shake > 0) ctx.translate(rand(-4.5, 4.5) * G.shake, rand(-3.5, 3.5) * G.shake);
+  drawBackground();
+
+  // lantai
+  const gx = -(G.cam % 79);
+  let ti = Math.floor(G.cam / 79);
+  for (let x = gx - 79; x < W + 79; x += 79) {
+    drawWH("tile_ground", x, GROUND - 10, 79, 82, 1, (ti % 2) === 1);
+    ti++;
+  }
+  ctx.fillStyle = "#120d18"; ctx.fillRect(0, GROUND + 72, W, H - GROUND - 72);
+
+  const cam = G.cam;
+  ctx.save();
+  ctx.translate(-cam, 0);
+
+  const shBase = (x, y, w, a) => {
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = "#05030a";
+    ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.24, 0, 0, 6.283); ctx.fill(); ctx.restore();
+  };
+
+  // properti dekorasi
+  for (const pr of G.props) {
+    shBase(pr.x + 18, GROUND + 4, 20, 0.28);
+    drawH("stone_lantern", pr.x + 18, GROUND + 6, pr.h);
+  }
+  // peti
+  for (const c of G.chests) {
+    const b = 46;
+    shBase(c.x, GROUND + 4, 24, c.open ? 0.18 : 0.32);
+    ctx.save();
+    if (c.t > 0) ctx.filter = "brightness(2.0)";
+    drawH("chest", c.x, GROUND + 6, b, false, c.open ? 0.52 : 1, c.sx, c.sy);
+    ctx.restore();
+  }
+  // platform
+  for (const pl of G.platforms) drawWH("platform_grass", pl.x, pl.y, pl.w, 44);
+
+  // item
+  for (const it of G.items) {
+    const bob = Math.sin(it.t * 4.5) * 4;
+    ctx.save(); ctx.globalAlpha = 0.25 + 0.12 * Math.sin(it.t * 7);
+    ctx.fillStyle = "#ffe9a8"; ctx.beginPath(); ctx.arc(it.x, it.y + bob, 16, 0, 6.283); ctx.fill();
+    ctx.restore();
+    drawC(it.kind, it.x, it.y + bob, 30);
+  }
+
+  // musuh
+  for (const e of G.enemies) {
+    if (e.dead || !Number.isFinite(e.hp) || e.hp <= 0) continue;
+    if (e.aura) {
+      ctx.save(); ctx.globalAlpha = 0.24 + 0.1 * Math.sin(e.t * 7);
+      ctx.fillStyle = e.aura; ctx.beginPath(); ctx.arc(e.x, e.y, e.h * 0.45, 0, 6.283); ctx.fill();
+      ctx.restore();
+    }
+    ctx.save();
+    if (e.flash > 0) ctx.filter = "brightness(2.8) saturate(0.2)";
+    else if (e.tint) ctx.filter = e.tint;
+    const faceLeft = G.player ? G.player.x < e.x : true;
+    const tilt = Math.sin(e.t * 2.5 + e.phase) * 0.06;
+    drawNat(e.spr || e.type, e.x + e.kx, e.y + e.h * 0.5 + e.ky, faceLeft, 1, e.hitScale, 2 - e.hitScale, tilt);
+    ctx.restore();
+    // Mini HP bar jika sudah kena damage
+    if (e.hp < e.maxHp) {
+      const bw = 34, bx = e.x - bw / 2, by = e.y - e.h * 0.5 - 10;
+      ctx.fillStyle = "rgba(10,6,20,0.8)"; ctx.fillRect(bx - 1, by - 1, bw + 2, 6);
+      ctx.fillStyle = "#ff5c77"; ctx.fillRect(bx, by, bw * clamp(e.hp / e.maxHp, 0, 1), 4);
+    }
+  }
+
+  // bos
+  [G.midboss, G.boss].forEach(b => {
+    if (!b || b.dead || !Number.isFinite(b.hp) || b.hp <= 0) return;
+    ctx.save();
+    if (b.flash > 0) ctx.filter = "brightness(2.5) saturate(0.3)";
+    const faceLeft = G.player ? G.player.x > b.x : false;
+    drawNat(b.kind === "puppet" ? "puppet_midboss" : "kitsune_boss", b.x + b.kx, b.y + b.h * 0.5, faceLeft, 1, b.hitScale, 2 - b.hitScale);
+    ctx.restore();
+  });
+
+  // peluru pemain (dengan motion trail & glow!)
+  for (const b of G.bullets) {
+    if (b.trail && b.trail.length > 1) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      for (let i = 0; i < b.trail.length; i++) {
+        const pt = b.trail[i], frac = (i + 1) / b.trail.length;
+        ctx.globalAlpha = frac * 0.42;
+        ctx.fillStyle = b.col || "#ffe97a";
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, (b.r * 0.65) * frac, 0, 6.283); ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = 0.32;
+    ctx.fillStyle = b.col || "#ffe97a";
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.45, 0, 6.283); ctx.fill();
+    ctx.restore();
+    const rot = b.key === "star_bullet" ? G.t * 16 : b.ang;
+    const sz = b.key === "yin_yang_orb" ? 34 : (b.lvl >= 3 ? 26 : 23);
+    drawC(b.key, b.x, b.y, sz, false, 0.98, rot);
+  }
+  // muzzle flashes
+  for (const m of G.muzzles) {
+    const k = 1 - m.t / m.dur;
+    ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = k;
+    ctx.fillStyle = m.col; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * k, 0, 6.283); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * k * 0.5, 0, 6.283); ctx.fill();
+    ctx.restore();
+  }
+  // peluru musuh
+  for (const b of G.ebullets) {
+    if (b.kind === "parry") {
+      drawC("parry_orb", b.x, b.y, 30);
+      ctx.save(); ctx.globalAlpha = 0.28 + 0.16 * Math.sin(b.t * 9);
+      ctx.fillStyle = "#ffd9ef"; ctx.beginPath(); ctx.arc(b.x, b.y, 17, 0, 6.283); ctx.fill(); ctx.restore();
+    } else {
+      drawC("danmaku_orb_red", b.x, b.y, 22);
+    }
+  }
+
+  // beam marisa
+  if (G.player.beam > 0) {
+    const p = G.player, pulse = 1 + 0.12 * Math.sin(G.t * 45), h = 62 * pulse, y = p.y - 44;
+    const g = ctx.createLinearGradient(p.x, y - h / 2, p.x, y + h / 2);
+    g.addColorStop(0, "rgba(255,120,220,0)");
+    g.addColorStop(0.25, "rgba(255,210,122,0.85)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.98)");
+    g.addColorStop(0.75, "rgba(120,220,255,0.85)");
+    g.addColorStop(1, "rgba(255,120,220,0)");
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = g; ctx.fillRect(p.x, y - h / 2, W, h);
+    ctx.restore();
+  }
+
+  // bayangan kontak
+  if (G.player) {
+    const p = G.player;
+    if (p.onGround) {
+      shBase(p.x, p.y + (p.onPlat ? 9 : 6), 28, 0.34);
+    } else {
+      const hFrac = clamp(1 - (GROUND - p.y) / 360, 0.35, 1);
+      shBase(p.x, GROUND + 5, 28 * hFrac, 0.28 * hFrac);
+    }
+  }
+  for (const e of G.enemies) if (!e.dead && e.hp > 0) shBase(e.x, GROUND + 4, 20, 0.18);
+  [G.midboss, G.boss].forEach(b => { if (b && !b.dead) shBase(b.x, GROUND + 4, 70, 0.28); });
+
+  // pemain
+  drawPlayerSprite();
+
+  // shockwave rings
+  for (const r of G.rings) {
+    const a = Math.max(0, 1 - r.t / r.dur);
+    ctx.save(); ctx.globalAlpha = a * 0.85; ctx.strokeStyle = r.col; ctx.lineWidth = r.lw * a;
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, 6.283); ctx.stroke();
+    ctx.restore();
+  }
+  // partikel
+  for (const q of G.parts) {
+    ctx.globalAlpha = Math.max(0, 1 - q.t / q.life);
+    ctx.fillStyle = q.col;
+    ctx.beginPath(); ctx.arc(q.x, q.y, q.r, 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // floating text (damage, parry, power-up)
+  for (const f of G.floats) {
+    const a = f.t > f.dur * 0.6 ? Math.max(0, (f.dur - f.t) / (f.dur * 0.4)) : 1;
+    ctx.save(); ctx.globalAlpha = a;
+    txt(f.text, f.x, f.y, f.size, f.col, "center", "bold", 1.5);
+    ctx.restore();
+  }
+  // Debug Hitbox Overlay (tekan H untuk toggle)
+  if (G.showHitbox) {
+    ctx.save(); ctx.lineWidth = 1.4;
+    for (const e of G.enemies) {
+      if (e.dead || e.hp <= 0) continue;
+      ctx.strokeStyle = "rgba(255,90,90,0.85)";
+      ctx.beginPath(); ctx.arc(e.x, e.y - e.h * 0.5, e.h * 0.52, 0, 6.283); ctx.stroke();
+    }
+    [G.midboss, G.boss].forEach(b => {
+      if (!b || b.dead || b.hp <= 0) return;
+      ctx.strokeStyle = "rgba(255,60,180,0.9)";
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.h * 0.52, 0, 6.283); ctx.stroke();
+    });
+    for (const b of G.ebullets) {
+      ctx.strokeStyle = b.kind === "parry" ? "#ff7ce8" : "#ff6868";
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.283); ctx.stroke();
+    }
+    for (const b of G.bullets) {
+      ctx.strokeStyle = "#7cf0a4";
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 6.283); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore(); // end cam
+
+  // banner event
+  if (G.banner) {
+    const b = G.banner;
+    const enter = easeOutBack(b.t / 0.26);
+    const a = b.t < 0.2 ? b.t / 0.2 : b.t > b.dur - 0.35 ? Math.max(0, (b.dur - b.t) / 0.35) : 1;
+    const im = spr(b.key);
+    if (im) {
+      const bw = 620 * (0.85 + 0.15 * enter), bh = bw * im.height / im.width;
+      ctx.save(); ctx.globalAlpha = a;
+      ctx.drawImage(im, (W - bw) / 2, H * 0.36 - bh / 2, bw, bh);
+      ctx.restore();
+    }
+  }
+  // vignette merah saat kena hit
+  if (G.hurtVignette > 0) {
+    const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.28, W / 2, H / 2, W * 0.65);
+    vg.addColorStop(0, "rgba(255,30,70,0)");
+    vg.addColorStop(1, "rgba(255,30,70," + (G.hurtVignette * 0.55).toFixed(3) + ")");
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  }
+  // flash putih
+  if (G.flash > 0) {
+    ctx.save(); ctx.globalAlpha = Math.min(0.55, G.flash); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawPlayerSprite() {
+  const p = G.player;
+  if (!p) return;
+  const mar = p.marisa, pre = mar ? "marisa_" : "reimu_";
+  const runCycle = [1, 2, 3, 2];
+  let key = pre + "idle";
+  let runBob = 0, lean = 0;
+
+  if (p.state === "parry" && spr(pre + "parry")) {
+    key = pre + "parry";
+  } else if (p.state === "block" && spr(pre + "block")) {
+    key = pre + "block";
+  } else if (p.state === "dash") {
+    key = pre + (mar ? "broom_dash" : "air_dash");
+  } else if (p.state === "air") {
+    key = KEY.shoot ? pre + (p.aimY < -0.2 ? "shoot_diag" : "shoot_fwd") : pre + "jump";
+  } else if (p.state === "crouch") {
+    // Jongkok: sprite khusus kalau ada, kalau tidak pose menembak rendah
+    key = spr(pre + "crouch") ? pre + "crouch" : (KEY.shoot ? pre + "shoot_fwd" : pre + "idle");
+    lean = p.face * 0.08;
+  } else if (p.state === "run") {
+    // Jalan & Jalan-Nembak: tetap memainkan animasi kaki 4-beat agar tidak kaku!
+    if (KEY.shoot && spr(pre + "runshoot")) {
+      key = pre + "runshoot";                    // lari sambil menembak
+      runBob = Math.abs(Math.sin(p.anim * Math.PI * 0.5)) * -4.5;
+      lean = p.face * 0.08;
+    } else {
+      const f = runCycle[Math.floor(p.anim) % 4];
+      key = pre + "run" + f;
+      runBob = Math.abs(Math.sin(p.anim * Math.PI * 0.5)) * -4.5;
+      lean = p.face * (KEY.shoot ? 0.09 : 0.055);
+    }
+  } else {
+    // Diam & Diam-Nembak: beda jelas pakai sprite shoot_fwd / shoot_diag
+    if (KEY.shoot) key = pre + (p.aimY < -0.2 ? "shoot_diag" : "shoot_fwd");
+  }
+
+  for (const a of p.after) {
+    ctx.save();
+    ctx.globalAlpha = (a.t / 0.22) * 0.42;
+    ctx.filter = mar ? "hue-rotate(-10deg) brightness(1.3)" : "hue-rotate(15deg) brightness(1.3)";
+    drawNat(pre + (mar ? "broom_dash" : "air_dash"), a.x, a.y + 6, a.face < 0);
+    ctx.restore();
+  }
+
+  ctx.save();
+  if (p.invuln > 0 && Math.floor(G.t * 22) % 2 === 0) ctx.globalAlpha = 0.48;
+  if (p.hurtTimer > 0) ctx.filter = "brightness(2.6) saturate(0.2)";
+  else if (p.parryFlash > 0) ctx.filter = "brightness(2.0)";
+  const airSy = !p.onGround ? clamp(1 - p.vy / 3000, 0.88, 1.12) : 1;
+  const idleBreathe = p.state === "idle" && !KEY.shoot ? 1 + Math.sin(G.t * 4.5) * 0.025 : 1;
+  const ownPose = /\.(crouch|block|parry)$/.test("." + key.split("_").pop());
+  const crouchSx = ownPose ? 1 : lerp(1, 1.15, p.crouchT);
+  const crouchSy = ownPose ? 1 : lerp(1, 0.66, p.crouchT);
+  const recoilX = p.recoil > 0 ? -p.aimX * (p.recoil / 0.08) * (p.state === "run" ? 3 : 5.5) : 0;
+  const footY = p.y + (p.onPlat ? 10 : 6) + runBob;
+  drawNat(key, p.x + recoilX, footY, p.face < 0, 1, p.sx * crouchSx, p.sy * airSy * idleBreathe * crouchSy, lean);
+  ctx.restore();
+
+  const hitY = p.y - (p.crouch || p.blocking ? 20 : 34);
+
+  // Shield aura jika invuln lama (dari Yin-Yang Orb)
+  if (p.invuln > 2.0) {
+    ctx.save(); ctx.strokeStyle = "rgba(214,184,255,0.65)"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(p.x, hitY, 34 + Math.sin(G.t * 8) * 3, 0, 6.283); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Hitbox inti Touhou-style (selalu terlihat jelas + cincin fokus berputar saat Lock-Aim / Show Hitbox)
+  if (p.invuln <= 0 || G.showHitbox) {
+    ctx.save();
+    if (KEY.lock || G.showHitbox) {
+      ctx.strokeStyle = mar ? "rgba(255,210,122,0.75)" : "rgba(255,120,170,0.8)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(p.x, hitY, p.hitR + 7, G.t * 3, G.t * 3 + 6.283); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.fillStyle = "rgba(255, 50, 95, 0.42)";
+    ctx.beginPath(); ctx.arc(p.x, hitY, p.hitR, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = "#ff4d6d"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(p.x, hitY, p.hitR, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(p.x, hitY, p.hitR * 0.45, 0, 6.283); ctx.fill();
+    ctx.restore();
+  }
+
+  if (KEY.lock) {
+    const len = 48;
+    ctx.save(); ctx.strokeStyle = "rgba(255,210,122,.85)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x + p.aimX * len, hitY + p.aimY * len, 10, 0, 6.283); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ─────────────────────────────────────────────── HUD
+function hudPanel(x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = "rgba(14, 9, 28, 0.80)";
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "#d4a34d"; ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + .75, y + .75, w - 1.5, h - 1.5);
+  ctx.restore();
+}
+function drawHUD() {
+  const p = G.player;
+
+  // panel kiri: nyawa + spell gauge + power (x: 10..258)
+  hudPanel(10, 8, 248, 104);
+  for (let i = 0; i < p.maxHp; i++) {
+    const pulse = (i === G.lives - 1 && G.lives === 1) ? 1 + 0.14 * Math.sin(G.t * 10) : 1;
+    drawC("heart_green", 32 + i * 28, 30, 24 * pulse, false, i < G.lives ? 1 : 0.16);
+  }
+  drawWH("ui_bar_loading", 16, 46, 234, 26);
+  ctx.save();
+  const spellReady = G.spell >= 100;
+  ctx.fillStyle = spellReady ? (Math.sin(G.t * 12) > 0 ? "#fff2a8" : "#ffd27a") : "#9f7bff";
+  ctx.fillRect(16 + 19, 46 + 8, (234 - 38) * clamp(G.displaySpell / 100, 0, 1), 10);
+  ctx.restore();
+  const spellReadyTxt = p.marisa ? "[X] SPARK SIAP!" : "[X] SEAL SIAP!";
+  txt(spellReady ? spellReadyTxt : "SPELL " + Math.round(G.displaySpell) + "%",
+      18, 94, 13, spellReady ? "#ffe9a8" : "#cfc2ff");
+  for (let i = 0; i < 3; i++)
+    txt("P" + (i + 1), 250 - (2 - i) * 22, 94, 12, i < G.weapon ? "#ffd27a" : "#4a4360", "right");
+
+  // panel kanan: skor, hi-score, graze, progres (x: 738..950)
+  hudPanel(W - 222, 8, 212, 104);
+  txt("SCORE", W - 22, 26, 13, "#c9bfe6", "right");
+  txt(String(Math.round(G.displayScore)).padStart(7, "0"), W - 22, 47, 18, "#fff", "right");
+  txt("HI " + String(Save.hi).padStart(7, "0"), W - 22, 65, 12, "#a79dcb", "right");
+  txt("GRAZE " + G.graze, W - 22, 82, 12, "#f6a8d6", "right");
+  txt("STAGE 1", W - 212, 100, 11, "#c9bfe6");
+  ctx.save();
+  ctx.fillStyle = "#241c38"; ctx.fillRect(W - 150, 92, 128, 7);
+  ctx.fillStyle = "#ffd27a"; ctx.fillRect(W - 150, 92, 128 * G.displayProg, 7);
+  ctx.restore();
+
+  // boss HP bar di atas-tengah (x: 268..728 — jarak bersih 10px kiri & kanan)
+  const b = G.boss || G.midboss;
+  if (b && !b.dead && b.hp > 0) {
+    hudPanel(268, 8, 460, 78);
+    txt(b.name, 498, 27, 14, "#ffd9e5", "center");
+    drawWH("ui_bar_boss_hp", 283, 33, 430, 26);
+    const barW = 430 - 58;
+    ctx.save();
+    // Trail putih saat boss kena damage
+    ctx.fillStyle = "rgba(255,255,255,0.65)";
+    ctx.fillRect(283 + 29, 33 + 9, barW * G.bossTrailHp, 9);
+    ctx.fillStyle = b.kind === "puppet" ? "#b06bff" : "#ff5d8f";
+    ctx.fillRect(283 + 29, 33 + 9, barW * G.displayBossHp, 9);
+    ctx.restore();
+    txt("PHASE " + (b.phase + 1), 498, 76, 12, "#c9bfe6", "center");
+  }
+}
+
+// ─────────────────────────────────────────────── layar UI (halus & interaktif)
+function inRect(x, y, w, h) {
+  return mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+}
+function drawButton(label, x, y, w, sel, customH) {
+  const h = customH || (w / 4.2);
+  const hover = inRect(x, y, w, h);
+  const active = sel || hover;
+  const sc = active ? 1.03 : 1.0;
+  const dw = w * sc, dh = h * sc;
+  const dx = x - (dw - w) / 2, dy = y - (dh - h) / 2;
+  drawWH(active ? "ui_btn_highlight" : "ui_btn_normal", dx, dy, dw, dh);
+  txt(label, x + w / 2, y + h * 0.59, Math.max(13, Math.round(w * 0.056)), active ? "#fff6cc" : "#d8cff2", "center");
+  return { hover, x, y, w, h };
+}
+
+function drawLoading() {
+  drawWH("bg2", 0, 0, W, H, 0.92);
+  drawAmbient();
+  txt("GENSOKYO SIDE STORY", W / 2, 118, 28, "#ffe9a8", "center");
+  txt("Stage 1 — Hutan Kuil Senja", W / 2, 148, 13, "#c9bfe6", "center");
+  const fy = Math.sin(G.t * 2.2) * 8;
+  drawH("marisa_idle", W / 2 - 96, 332 + fy, 124);
+  drawH("reimu_idle", W / 2 + 96, 332 - fy, 124, true);
+  drawWH("ui_bar_loading", W / 2 - 260, 382, 520, 44);
+  ctx.save(); ctx.fillStyle = "#ffd27a";
+  ctx.fillRect(W / 2 - 260 + 44, 382 + 14, (520 - 90) * G.displayLoadP, 16);
+  ctx.restore();
+  txt("NOW LOADING... " + Math.round(G.displayLoadP * 100) + "%", W / 2, 454, 13, "#e6ddff", "center");
+}
+
+function menuItems() { return ["START GAME", "CHARACTER", "OPTIONS", "RESET HI-SCORE"]; }
+
+function drawMenu() {
+  drawWH("bg2", 0, 0, W, H);
+  drawWH("bg2clean", 0, 0, W, H, 0.16);
+  drawAmbient();
+
+  // Aura lembut di bawah karakter menu
+  const fy = Math.sin(G.t * 2.1) * 7;
+  const auraG = ctx.createRadialGradient(W - 210, 400, 15, W - 210, 400, 145);
+  auraG.addColorStop(0, G.char === "marisa" ? "rgba(255,210,122,0.22)" : "rgba(255,120,160,0.22)");
+  auraG.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = auraG; ctx.fillRect(W - 360, 240, 300, 290);
+  drawH(G.char === "marisa" ? "marisa_idle" : "reimu_idle", W - 210, 476 + fy, 215, true);
+
+  // Judul dengan glow halus
+  const titleY = 92 + Math.sin(G.t * 1.6) * 2.5;
+  ctx.save();
+  ctx.shadowColor = "rgba(255,210,122,0.55)"; ctx.shadowBlur = 14;
+  txt("GENSOKYO SIDE STORY", 62, titleY, 32, "#ffe9a8", "left");
+  ctx.restore();
+  txt("STAGE 1 — HUTAN KUIL SENJA", 64, titleY + 26, 13, "#d2c8f0", "left");
+
+  // HI-SCORE badge pojok kanan atas
+  hudPanel(W - 218, 18, 198, 56);
+  txt("HI-SCORE", W - 34, 38, 12, "#c9bfe6", "right");
+  txt(String(Save.hi).padStart(7, "0"), W - 34, 62, 20, "#ffe9a8", "right");
+
+  // Tombol menu + smooth star cursor
+  const items = menuItems();
+  items.forEach((it, i) => {
+    const by = 186 + i * 64;
+    const st = drawButton(it, 64, by, 300, G.menuSel === i);
+    if (st.hover && G.menuSel !== i) { G.menuSel = i; Sound.menu(); }
+  });
+  const targetCy = 186 + G.menuSel * 64 + (300 / 4.2) / 2;
+  G.menuCursorY = lerp(G.menuCursorY, targetCy, 0.22);
+  drawC("ui_cursor_star", 42, G.menuCursorY, 28, false, 1, G.t * 1.8);
+
+  if (G.resetArmed > 0) {
+    txt("Klik / tekan Enter lagi untuk reset HI-SCORE!", 64, 466, 12, "#ff9ec4");
+  }
+  txt("W/S atau Mouse pilih · Enter/Klik mulai", 64, 504, 12, "#8c82b5");
+}
+
+function drawStatBar(label, x, y, w, val, col) {
+  txt(label, x, y, 12, "#c9bfe6", "left");
+  const bx = x + 78, bw = w - 78;
+  ctx.fillStyle = "rgba(10,6,22,0.8)"; ctx.fillRect(bx, y - 9, bw, 9);
+  ctx.strokeStyle = "rgba(212,163,77,0.45)"; ctx.lineWidth = 1; ctx.strokeRect(bx, y - 9, bw, 9);
+  ctx.fillStyle = col; ctx.fillRect(bx + 1, y - 8, (bw - 2) * val, 7);
+}
+
+function drawCharSelect() {
+  drawWH("bg2", 0, 0, W, H, 0.92);
+  drawAmbient();
+  const pop = easeOutBack(G.sceneT / 0.26);
+  const PX = W / 2 - 455, PY = 26, PW = 910, PH = 492;
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.scale(0.95 + 0.05 * pop, 0.95 + 0.05 * pop); ctx.translate(-W / 2, -H / 2);
+  drawWH("ui_panel", PX, PY, PW, PH, 0.97);
+  txt("PILIH KARAKTER", W / 2, 92, 22, "#ffe9a8", "center");
+
+  const cx = [W / 2 - 196, W / 2 + 196];
+  const opts = [
+    {
+      id: "marisa", name: "MARISA KIRISAME",
+      frames: ["marisa_idle", "marisa_run1", "marisa_run2", "marisa_shoot_fwd"],
+      accent: "#ffd27a", speed: 0.95, power: 0.92, ctrl: 0.72,
+      weapon: "Star Shot (Lurus & Cepat)", spell: "Master Spark (Laser)"
+    },
+    {
+      id: "reimu", name: "REIMU HAKUREI",
+      frames: ["reimu_idle", "reimu_run1", "reimu_run2", "reimu_shoot_fwd"],
+      accent: "#ff9ec4", speed: 0.78, power: 0.76, ctrl: 0.96,
+      weapon: "Ofuda Talisman (Homing)", spell: "Fantasy Seal (Orb)"
+    }
+  ];
+
+  opts.forEach((o, i) => {
+    const sel = G.char === o.id, x = cx[i];
+    const cardX = x - 160, cardY = 112, cardW = 320, cardH = 294;
+    const hov = inRect(cardX, cardY, cardW, cardH);
+
+    ctx.save();
+    ctx.fillStyle = sel ? "rgba(42, 28, 72, 0.78)" : "rgba(22, 15, 40, 0.55)";
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+    if (sel) {
+      const g = ctx.createRadialGradient(x, 196, 12, x, 196, 120);
+      g.addColorStop(0, o.id === "marisa" ? "rgba(255,210,122,.26)" : "rgba(255,140,180,.26)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = g; ctx.fillRect(cardX, cardY, cardW, cardH);
+    }
+    ctx.strokeStyle = sel ? o.accent : (hov ? "rgba(212,163,77,0.65)" : "rgba(130,115,170,0.35)");
+    ctx.lineWidth = sel ? 2.5 : 1.5;
+    ctx.strokeRect(cardX, cardY, cardW, cardH);
+    ctx.restore();
+
+    // Preview karakter beranimasi saat dipilih
+    const frameKey = sel ? o.frames[Math.floor(G.t * 2.2) % o.frames.length] : o.frames[0];
+    const bob = sel ? Math.sin(G.t * 4) * 3 : 0;
+    drawH(frameKey, x, 248 + bob, 118);
+
+    txt(o.name, x, 276, 16, sel ? o.accent : "#cfc6ea", "center");
+    drawStatBar("SPEED", cardX + 20, 304, cardW - 40, o.speed, o.accent);
+    drawStatBar("POWER", cardX + 20, 326, cardW - 40, o.power, "#ff8b6b");
+    drawStatBar("CONTROL", cardX + 20, 348, cardW - 40, o.ctrl, "#7cc8ff");
+    txt("Shot : " + o.weapon, cardX + 20, 374, 11, "#dcd4f5");
+    txt("Spell: " + o.spell, cardX + 20, 392, 11, o.accent);
+
+    if (sel) drawC("ui_cursor_star", cardX - 14, cardY + 135, 24, false, 1, G.t * 2);
+  });
+
+  drawButton("MULAI MAIN", W / 2 - 220, 424, 200, true, 46);
+  drawButton("KEMBALI", W / 2 + 20, 424, 200, false, 46);
+  ctx.restore();
+}
+
+function drawOptions() {
+  drawWH("bg2", 0, 0, W, H, 0.9);
+  drawAmbient();
+  const pop = easeOutBack(G.sceneT / 0.24);
+  const PX = W / 2 - 340, PY = 32, PW = 680, PH = 476;
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.scale(0.95 + 0.05 * pop, 0.95 + 0.05 * pop); ctx.translate(-W / 2, -H / 2);
+  drawWH("ui_panel", PX, PY, PW, PH, 0.97);
+  txt("OPTIONS / SETTINGS", W / 2, 94, 20, "#ffe9a8", "center");
+
+  const rows = [
+    ["BGM VOLUME", "slider", "bgmVol"],
+    ["SFX VOLUME", "slider", "sfxVol"],
+    ["DIFFICULTY", "diff", "diff"],
+    ["FULLSCREEN", "check", "fullscreen"]
+  ];
+  rows.forEach((r, i) => {
+    const y = 128 + i * 62;
+    txt(r[0], W / 2 - 260, y + 24, 13, "#e6ddff");
+    if (r[1] === "slider") {
+      const tw = 300, tx = W / 2 - 40;
+      drawWH("ui_bar_loading", tx, y + 4, tw, 34);
+      const v = Save.data[r[2]];
+      ctx.save(); ctx.fillStyle = "#ffd27a";
+      ctx.fillRect(tx + 24, y + 14, (tw - 48) * v, 11);
+      ctx.restore();
+      drawC("ui_cursor_star", tx + 24 + (tw - 48) * v, y + 21, 24);
+      txt(Math.round(v * 100) + "%", tx + tw + 12, y + 27, 12, "#ffe9a8");
+    } else if (r[1] === "diff") {
+      for (let d = 0; d < 4; d++) {
+        const bx = W / 2 - 40 + d * 82, active = Save.diff === d;
+        ctx.save();
+        ctx.fillStyle = active ? "rgba(255,210,122,0.22)" : "rgba(20,14,36,0.6)";
+        ctx.fillRect(bx, y + 4, 74, 30);
+        ctx.strokeStyle = active ? "#ffd27a" : "#5a4e7c"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, y + 4, 74, 30);
+        ctx.restore();
+        txt(DIFF_NAME[d], bx + 37, y + 24, 11, active ? "#ffe9a8" : "#9c92be", "center");
+      }
+    } else {
+      drawC(Save.fullscreen ? "ui_checkbox_on" : "ui_checkbox_empty", W / 2 - 20, y + 20, 32);
+      txt(Save.fullscreen ? "ON" : "OFF", W / 2 + 10, y + 25, 13, Save.fullscreen ? "#7cf0a4" : "#c9bfe6");
+    }
+  });
+
+  // Mini panduan kontrol
+  ctx.fillStyle = "rgba(12, 8, 24, 0.55)"; ctx.fillRect(W / 2 - 260, 378, 520, 44);
+  txt("WASD: Gerak & Aim 8 Arah · Space/K: Lompat & Parry Pink Orb", W / 2, 396, 11, "#bfb5de", "center");
+  txt("J/Z/Klik Kiri: Tembak · C/Klik Kanan: Lock-Aim · Shift: Dash · X: Spell", W / 2, 414, 11, "#bfb5de", "center");
+
+  drawButton("KEMBALI", W / 2 - 105, 434, 210, true, 44);
+  ctx.restore();
+}
+
+function drawOverlayFrame(PW, PH, title, accent, bannerKey) {
+  const alpha = Math.min(0.68, G.sceneT * 3.5);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = "#05040a"; ctx.fillRect(0, 0, W, H); ctx.restore();
+  const pop = easeOutBack(G.sceneT / 0.25);
+  const PX = (W - PW) / 2, PY = (H - PH) / 2;
+  ctx.save();
+  ctx.translate(W / 2, H / 2); ctx.scale(0.88 + 0.12 * pop, 0.88 + 0.12 * pop); ctx.translate(-W / 2, -H / 2);
+  drawWH("ui_panel", PX, PY, PW, PH, 0.99);
+  let y = PY + 68;
+  if (bannerKey && spr(bannerKey)) {
+    const im = spr(bannerKey), bw = 360, bh = bw * im.height / im.width;
+    ctx.drawImage(im, W / 2 - bw / 2, PY + 34, bw, bh);
+    y = PY + 34 + bh + 22;
+  } else {
+    txt(title, W / 2, y, 26, accent || "#ffe9a8", "center");
+    y += 30;
+  }
+  return { PX, PY, PW, PH, y };
+}
+
+function drawPause() {
+  const f = drawOverlayFrame(480, 340, "PAUSED", "#ffd27a");
+  const btns = ["LANJUT MAIN", "ULANG STAGE", "MENU UTAMA"];
+  btns.forEach((lb, i) => {
+    const st = drawButton(lb, W / 2 - 135, f.y + i * 58, 270, G.pauseSel === i, 48);
+    if (st.hover && G.pauseSel !== i) { G.pauseSel = i; Sound.menu(); }
+  });
+  ctx.restore();
+}
+
+function getRank() {
+  if (G.lives >= 3 && G.score >= 12000) return { g: "S", col: "#ffe97a" };
+  if (G.lives >= 2 && G.score >= 8000) return { g: "A", col: "#7cf0a4" };
+  if (G.score >= 4500) return { g: "B", col: "#7cc8ff" };
+  return { g: "C", col: "#d2c8f0" };
+}
+
+function drawStageClear() {
+  G.endScoreAnim = lerp(G.endScoreAnim, G.score, 0.08);
+  const f = drawOverlayFrame(540, 390, "STAGE CLEAR!", "#7cf0a4", "ui_banner_stage_clear");
+  const rk = getRank();
+  ctx.fillStyle = "rgba(12, 8, 24, 0.65)"; ctx.fillRect(W / 2 - 200, f.y - 6, 400, 96);
+  ctx.strokeStyle = "rgba(212,163,77,0.45)"; ctx.strokeRect(W / 2 - 200, f.y - 6, 400, 96);
+  txt("SCORE    " + String(Math.round(G.endScoreAnim)).padStart(7, "0"), W / 2 - 180, f.y + 22, 15, "#fff");
+  txt("GRAZE    " + G.graze, W / 2 - 180, f.y + 48, 15, "#f6a8d6");
+  txt("HI-SCORE " + String(Save.hi).padStart(7, "0"), W / 2 - 180, f.y + 74, 14, "#ffe9a8");
+  txt("RANK", W / 2 + 135, f.y + 24, 12, "#c9bfe6", "center");
+  txt(rk.g, W / 2 + 135, f.y + 72, 46, rk.col, "center");
+
+  const b1 = drawButton("MAIN LAGI", W / 2 - 205, f.y + 112, 195, G.overSel === 0, 48);
+  const b2 = drawButton("MENU UTAMA", W / 2 + 10, f.y + 112, 195, G.overSel === 1, 48);
+  if (b1.hover && G.overSel !== 0) { G.overSel = 0; Sound.menu(); }
+  if (b2.hover && G.overSel !== 1) { G.overSel = 1; Sound.menu(); }
+  ctx.restore();
+}
+
+function drawGameOver() {
+  G.endScoreAnim = lerp(G.endScoreAnim, G.score, 0.1);
+  const f = drawOverlayFrame(520, 360, "GAME OVER", "#ff9ec4", "ui_banner_gameover");
+  ctx.fillStyle = "rgba(12, 8, 24, 0.65)"; ctx.fillRect(W / 2 - 180, f.y - 4, 360, 74);
+  ctx.strokeStyle = "rgba(255,120,160,0.45)"; ctx.strokeRect(W / 2 - 180, f.y - 4, 360, 74);
+  txt("SCORE  " + String(Math.round(G.endScoreAnim)).padStart(7, "0"), W / 2, f.y + 24, 16, "#fff", "center");
+  txt("GRAZE  " + G.graze + "   ·   HI  " + String(Save.hi).padStart(7, "0"), W / 2, f.y + 52, 13, "#f6a8d6", "center");
+
+  const b1 = drawButton("COBA LAGI", W / 2 - 200, f.y + 92, 190, G.overSel === 0, 48);
+  const b2 = drawButton("MENU UTAMA", W / 2 + 10, f.y + 92, 190, G.overSel === 1, 48);
+  if (b1.hover && G.overSel !== 0) { G.overSel = 0; Sound.menu(); }
+  if (b2.hover && G.overSel !== 1) { G.overSel = 1; Sound.menu(); }
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────── input layar
+function onEnter() {
+  Sound.init(); Sound.ok();
+  if (G.scene === "menu") {
+    if (G.menuSel === 0) startGame();
+    else if (G.menuSel === 1) switchScene("charselect");
+    else if (G.menuSel === 2) switchScene("options");
+    else {
+      if (G.resetArmed > 0) { Save.hi = 0; G.resetArmed = 0; }
+      else { G.resetArmed = 3.0; }
+    }
+  } else if (G.scene === "charselect") {
+    startGame();
+  } else if (G.scene === "options") {
+    switchScene("menu");
+  } else if (G.scene === "pause") {
+    if (G.pauseSel === 0) G.scene = "play";
+    else if (G.pauseSel === 1) startGame();
+    else { switchScene("menu"); Sound.setTrack("menu"); }
+  } else if (G.scene === "gameover" || G.scene === "stageclear") {
+    if (G.overSel === 0) startGame();
+    else { switchScene("menu"); Sound.setTrack("menu"); }
+  }
+}
+
+function onPauseKey() {
+  if (G.scene === "play") { switchScene("pause"); Sound.menu(); }
+  else if (G.scene === "pause") { G.scene = "play"; Sound.menu(); }
+  else if (G.scene === "charselect" || G.scene === "options") { switchScene("menu"); Sound.menu(); }
+  else if (G.scene === "gameover" || G.scene === "stageclear") { switchScene("menu"); Sound.setTrack("menu"); Sound.menu(); }
+}
+
+function moveSel(dir) {
+  Sound.menu();
+  if (G.scene === "menu") G.menuSel = (G.menuSel + dir + menuItems().length) % menuItems().length;
+  else if (G.scene === "charselect") G.char = G.char === "marisa" ? "reimu" : "marisa";
+  else if (G.scene === "pause") G.pauseSel = (G.pauseSel + dir + 3) % 3;
+  else if (G.scene === "gameover" || G.scene === "stageclear") G.overSel = (G.overSel + dir + 2) % 2;
+}
+
+function onClick(x, y) {
+  Sound.init();
+  if (G.scene === "menu") {
+    menuItems().forEach((it, i) => {
+      const by = 186 + i * 64, bw = 300, bh = bw / 4.2;
+      if (x > 64 && x < 64 + bw && y > by && y < by + bh) { G.menuSel = i; onEnter(); }
+    });
+  } else if (G.scene === "charselect") {
+    if (y >= 112 && y <= 406) {
+      if (x >= W / 2 - 356 && x <= W / 2 - 36) { G.char = "marisa"; Sound.menu(); }
+      else if (x >= W / 2 + 36 && x <= W / 2 + 356) { G.char = "reimu"; Sound.menu(); }
+    }
+    if (inRect(W / 2 - 220, 424, 200, 46)) { Sound.ok(); startGame(); }
+    if (inRect(W / 2 + 20, 424, 200, 46)) { Sound.menu(); switchScene("menu"); }
+  } else if (G.scene === "options") {
+    if (y > 128 && y < 170) {
+      mouse.dragSlider = "bgmVol";
+      Save.bgmVol = clamp((x - (W / 2 - 40 + 24)) / 252, 0, 1);
+      Sound.setVol("bgm", Save.bgmVol);
+    } else if (y > 190 && y < 232) {
+      mouse.dragSlider = "sfxVol";
+      Save.sfxVol = clamp((x - (W / 2 - 40 + 24)) / 252, 0, 1);
+      Sound.setVol("sfx", Save.sfxVol); Sound.menu();
+    } else if (y > 252 && y < 292 && x >= W / 2 - 40 && x <= W / 2 + 290) {
+      Save.diff = clamp(Math.floor((x - (W / 2 - 40)) / 82), 0, 3);
+      G.diff = Save.diff; Sound.menu();
+    } else if (y > 314 && y < 356 && x >= W / 2 - 50 && x <= W / 2 + 80) {
+      Save.fullscreen = !Save.fullscreen; toggleFullscreen(); Sound.menu();
+    } else if (inRect(W / 2 - 105, 434, 210, 44)) {
+      Sound.menu(); switchScene("menu");
+    }
+  } else if (G.scene === "pause") {
+    const startY = (H - 340) / 2 + 98;
+    for (let i = 0; i < 3; i++) {
+      if (inRect(W / 2 - 135, startY + i * 58, 270, 48)) { G.pauseSel = i; onEnter(); return; }
+    }
+  } else if (G.scene === "gameover") {
+    if (x < W / 2 && y > 320 && y < 420) { G.overSel = 0; onEnter(); }
+    else if (x >= W / 2 && y > 320 && y < 420) { G.overSel = 1; onEnter(); }
+  } else if (G.scene === "stageclear") {
+    if (x < W / 2 && y > 340 && y < 445) { G.overSel = 0; onEnter(); }
+    else if (x >= W / 2 && y > 340 && y < 445) { G.overSel = 1; onEnter(); }
+  }
+}
+
+function toggleFullscreen() {
+  const el = document.documentElement;
+  if (Save.fullscreen && !document.fullscreenElement) el.requestFullscreen && el.requestFullscreen();
+  if (!Save.fullscreen && document.fullscreenElement) document.exitFullscreen && document.exitFullscreen();
+}
+
+// ─────────────────────────────────────────────── loop utama (requestAnimationFrame halus!)
+let last = 0;
+function frameBody(dt) {
+  G.t += dt;
+  G.sceneT += dt;
+  if (G.fadeAlpha > 0) G.fadeAlpha = Math.max(0, G.fadeAlpha - dt * 2.6);
+  if (G.resetArmed > 0) G.resetArmed = Math.max(0, G.resetArmed - dt);
+  updateAmbient(dt);
+
+  if (G.scene === "loading") {
+    G.displayLoadP = lerp(G.displayLoadP, G.loadingP, dt * 8);
+    if (G.loadingP >= 1 && !G.readyAt) G.readyAt = performance.now();
+    if (G.readyAt && performance.now() - G.readyAt > 420) { switchScene("menu"); Sound.setTrack("menu"); }
+    drawLoading();
+  } else if (G.scene === "menu") {
+    if (KEY.up) { KEY.up = false; moveSel(-1); }
+    if (KEY.down) { KEY.down = false; moveSel(1); }
+    drawMenu();
+  } else if (G.scene === "charselect") {
+    if (KEY.left) { KEY.left = false; moveSel(-1); }
+    if (KEY.right) { KEY.right = false; moveSel(1); }
+    drawCharSelect();
+  } else if (G.scene === "options") {
+    if (KEY.up) KEY.up = false;
+    if (KEY.down) KEY.down = false;
+    drawOptions();
+  } else if (G.scene === "play") {
+    updateGame(dt);
+    drawWorld(); drawHUD();
+  } else if (G.scene === "pause") {
+    if (KEY.up) { KEY.up = false; moveSel(-1); }
+    if (KEY.down) { KEY.down = false; moveSel(1); }
+    drawWorld(); drawHUD(); drawPause();
+  } else if (G.scene === "stageclear") {
+    if (KEY.left) { KEY.left = false; moveSel(-1); }
+    if (KEY.right) { KEY.right = false; moveSel(1); }
+    drawWorld(); drawHUD(); drawStageClear();
+  } else if (G.scene === "gameover") {
+    if (KEY.left) { KEY.left = false; moveSel(-1); }
+    if (KEY.right) { KEY.right = false; moveSel(1); }
+    drawWorld(); drawHUD(); drawGameOver();
+  }
+
+  // Smooth fade transition overlay
+  if (G.fadeAlpha > 0) {
+    ctx.save(); ctx.globalAlpha = G.fadeAlpha; ctx.fillStyle = "#06050d"; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+
+  const hintEl = document.getElementById("hint");
+  if (hintEl) hintEl.style.opacity = (G.scene === "play") ? "1" : "0";
+  Sound.tickBGM();
+  if (G.scene === "play" && G.score > Save.hi) Save.hi = G.score;
+}
+
+function loop(now) {
+  const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+  last = now;
+  window.__lastRaf = now;
+  try { frameBody(dt); } catch (e) { window.__err = (e && e.stack) || String(e); console.error(e); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+// jaring aman: rAF bisa ditahan browser saat tab tidak aktif -> timer mengambil alih
+setInterval(() => {
+  const now = performance.now();
+  if (now - (window.__lastRaf || 0) > 120) {
+    try { frameBody(Math.min(0.05, (now - (window.__lastRaf || now - 16)) / 1000)); }
+    catch (e) { window.__err = (e && e.stack) || String(e); }
+    window.__lastRaf = now;
+  }
+}, 100);
+
+loadAssets(() => {});
+
+// ─────────────────────────────────────────────── hook debug
+window.__G = G;
+window.__DBG = () => ({
+  loading: +G.loadingP.toFixed(2), scene: G.scene, score: G.score, graze: G.graze, lives: G.lives, spell: Math.round(G.spell),
+  weapon: G.weapon, progress: +G.progress.toFixed(3), cam: Math.round(G.cam),
+  player: G.player ? { x: Math.round(G.player.x), y: Math.round(G.player.y), onGround: G.player.onGround, st: G.player.state } : null,
+  enemies: G.enemies.length, ebullets: G.ebullets.length, bullets: G.bullets.length,
+  items: G.items.length, boss: G.boss ? { hp: Math.round(G.boss.hp), phase: G.boss.phase } : null,
+  mid: G.midboss ? { hp: Math.round(G.midboss.hp), phase: G.midboss.phase } : null
+});
+window.__START = (char) => { if (char) G.char = char; startGame(); return window.__DBG(); };
+window.__KILLBOSS = () => { const b = G.boss || G.midboss; if (b) killBoss(b); return window.__DBG(); };
+window.__SETSPELL = (v) => { G.spell = v; return window.__DBG(); };
+// ── hook uji otomatis (dipakai untuk QA, tidak mengganggu permainan)
+window.__FF = (sec, step) => {
+  const s = step || 1 / 60;
+  for (let t = 0; t < sec; t += s) { G.t += s; if (G.scene === "play") updateGame(s); }
+  return window.__DBG();
+};
+window.__MOVE = (x, y) => { const p = G.player; if (p) { if (x !== undefined) p.x = x; if (y !== undefined) p.y = y; } return window.__DBG(); };
+window.__KEY = (k, v) => { KEY[k] = !!v; if (k === "jump" && v) { const p = G.player; if (p) p.buffer = BUFFER; } return k + "=" + !!v; };
+window.__SCENE = (sc) => { if (typeof switchScene === "function") switchScene(sc); else G.scene = sc; return window.__DBG(); };
+window.__ENEMIES = () => G.enemies.map(e => ({ hp: e.dead ? 0 : Math.round(e.hp), dead: !!e.dead }));
+window.__DMG = (i, d) => { const e = G.enemies[i]; if (e) damageEnemy(e, d); return window.__ENEMIES(); };
+window.__NANENEMY = () => { if (G.enemies[0]) G.enemies[0].hp = NaN; return window.__ENEMIES(); };
+window.__HURT = () => { const p = G.player; if (p) p.invuln = 0; hurtPlayer(); return window.__DBG(); };
+window.__LOADED = () => ({ p: G.loadingP, err: window.__err || null });
+
+})();
+</script>
+</body>
+</html>
