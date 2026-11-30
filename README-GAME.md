@@ -140,3 +140,14 @@ ke file yang sama ini, bukan `gensokyo-stage1-vN.html`.
 - Tinggi di layar lain disamakan: loading 126/126, menu utama 224/224,
   character select 122/[122×RSCALE].
 - Afterimage dash Reimu ikut memakai RSCALE (bukan angka hardcode lagi).
+
+### Koreksi v8.2 — angka kuning di sheet & RSCALE 1.23
+
+Sheet Reimu punya **angka kuning 0–31 di pojok kiri-atas tiap sel**. Angka itu ikut
+terbaca sebagai isi sprite, sehingga tinggi badan terukur 120/128 px (bukan 96/128).
+Akibatnya RSCALE sempat dihitung 0,99.
+
+Setelah angka + garis grid dibersihkan total (1.098 piksel dibuang, 26 baris atas tiap
+sel dikosongkan), isi sprite jadi **96/128 px = 75%**, tepat seperti asumsi prompt —
+jadi **RSCALE = 1,23** yang benar. Hasil uji render: Marisa **98 px**, Reimu **98 px**.
+Tinggi UI mengikuti: loading 126/155, menu 224/276, character select 122/150.
