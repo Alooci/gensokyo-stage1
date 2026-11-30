@@ -104,3 +104,25 @@ lari-sambil-nembak, blocking, parry) lalu dipasang ke game:
 - **Jongkok (`S`)** — sprite crouch khusus, hitbox turun, gerak melambat.
 - **Lari sambil menembak** — otomatis memakai pose `runshoot` saat bergerak + tahan tembak.
 - **Parry** — saat parry berhasil (lompat dekat orb pink), pose `parry` tampil 0,32 s.
+
+## Update v7 — satu file, sheet Reimu baru, blok, dialog VN
+
+**File yang dipakai sekarang: `gensokyo-stage1.html` (±11,1 MB, standalone).**
+Mulai versi ini tidak ada lagi file versi terpisah — semua perubahan berikutnya masuk
+ke file yang sama ini, bukan `gensokyo-stage1-vN.html`.
+
+- **Sheet Reimu 32 pose** dipotong ulang per sprite (bukan grid seragam), dinormalisasi
+  ke kanvas 96×128 dengan kaki rata. Sprite dash yang di sheet aslinya terbelah dua sel
+  sudah di-stitch jadi satu badan utuh.
+- **Blok (tahan `B`)** — pose guard + aura perisai; peluru di busur depan (radius 54 px)
+  dihapus tiap 0,16 s, tidak bisa menembak saat blok, dapat +1,5% spell per serapan.
+- **Jongkok (`S`)**, **jatuh**, **kena hit**, **cast**, **parry** memakai frame sheet
+  untuk Marisa maupun Reimu.
+- **Swap karakter (`Q` / `Tab`)** — cooldown 2,5 s, efek lingkaran + kilatan swap,
+  tembakan dan spell card ikut berganti.
+- **Spell cut-in** — `Love Sign «Master Spark»` / `Spirit Sign «Fantasy Seal»`, plus
+  beam bertekstur (charge → beam scroll → impact) dan ring + orb Fantasy Seal.
+- **Dialog VN** — intro stage, pra-midboss, pra-boss. Nama di tab bawaan textbox,
+  teks 18 px dengan outline, typewriter, `Space`/`Enter`/klik untuk lanjut,
+  `Esc`/SKIP untuk lewati, tombol NEXT dan AUTO.
+- **Kontrol baru**: `Q` swap karakter, `B` tahan blok, `Esc` saat dialog = skip.
