@@ -126,3 +126,17 @@ ke file yang sama ini, bukan `gensokyo-stage1-vN.html`.
   teks 18 px dengan outline, typewriter, `Space`/`Enter`/klik untuk lanjut,
   `Esc`/SKIP untuk lewati, tombol NEXT dan AUTO.
 - **Kontrol baru**: `Q` swap karakter, `B` tahan blok, `Esc` saat dialog = skip.
+
+## Update v8.1 — sheet Reimu baru (1024×512) & tinggi karakter disamakan
+
+- `sheet_reimu.png` diganti sheet baru **1024×512, grid 8×4, sel 128×128**, background
+  ungu + garis grid kuning dibersihkan total (alpha bersih), hanya satu definisi aset.
+- `RPOSE` mengikuti urutan sel baru: idle 0–3, run 4–9, jump 10, fall 12, dash 14–15,
+  shootF 16/18, shootU 19/20, shootD 21/22, block 23, cast 24–27, hurt 28, parry 29,
+  crouch 31, crouchShoot 30.
+- **RSCALE = 0.99** (hasil ukur, bukan tebakan): badan Marisa mengisi 98,75/106 px
+  (93,2%) dan Reimu 120/128 px (93,8%). Dengan MSCALE 1,00 + RSCALE 0,99, tinggi
+  gambar Marisa dan Reimu di kanvas **sama-sama 98 px** (diuji lewat render offscreen).
+- Tinggi di layar lain disamakan: loading 126/126, menu utama 224/224,
+  character select 122/[122×RSCALE].
+- Afterimage dash Reimu ikut memakai RSCALE (bukan angka hardcode lagi).
